@@ -2,6 +2,11 @@ import { promises as fs } from "node:fs";
 
 import { Messages } from "../messages.js";
 import { makeIdentifier } from "../util/identifiers.js";
+import {
+  MINECRAFT_ASSET_INDEX_SHA1,
+  MINECRAFT_BASELINE_VERSION,
+  MINECRAFT_CLIENT_SHA1,
+} from "./baseline.js";
 import { isRecord, isUnknownArray } from "../util/records.js";
 import {
   VanillaBlockStateCatalog,
@@ -191,9 +196,9 @@ export class MinecraftCatalog {
     const value: unknown = JSON.parse(await fs.readFile(filePath, "utf8"));
     if (
       !isRecord(value) ||
-      value.minecraftVersion !== "26.2" ||
-      value.clientSha1 !== "2dc72797acbc1b63fc16a11c4ac393605f453754" ||
-      value.assetIndexSha1 !== "49da57a9512de46382d2fe4b68af047fea7a16f9" ||
+      value.minecraftVersion !== MINECRAFT_BASELINE_VERSION ||
+      value.clientSha1 !== MINECRAFT_CLIENT_SHA1 ||
+      value.assetIndexSha1 !== MINECRAFT_ASSET_INDEX_SHA1 ||
       !isRecord(value.soundEvents) ||
       !isRecord(value.soundFiles)
     )

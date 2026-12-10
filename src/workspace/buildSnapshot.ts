@@ -49,6 +49,8 @@ import { validateBlockResources } from "../resources/block.js";
 import { validateItemResources } from "../resources/item.js";
 import type { ResourceFileCatalog } from "../resources/model.js";
 import { deduplicateCoreIssues } from "../util/issues.js";
+import { isPathInside } from "../util/paths.js";
+import type { CoreIssue } from "../diagnostics/model.js";
 import type { WorkspaceDocumentIndex, WorkspaceIndex } from "./model.js";
 
 export interface ParsedWorkspaceStandaloneFile
@@ -81,6 +83,37 @@ export interface WorkspaceSnapshotBuildInput {
 export interface WorkspaceSnapshotBuildResult {
   readonly index: WorkspaceIndex;
   readonly globalVariables: GlobalVariableCatalog;
+}
+
+function fileUriPath(uri: string): string | undefined {
+  if (!uri.startsWith("file:")) return undefined;
+  try {
+    const pathname = decodeURIComponent(new URL(uri).pathname);
+    // file:///c%3A/x 与 file:///C:/x 都要还原成 Windows 盘符路径
+    return /^\/[a-z]:/iu.test(pathname) ? pathname.slice(1) : pathname;
+  } catch {
+    return undefined;
+  }
+}
+
+// ZIP 资源包 (CE 26.11) 解压在只读缓存里, 用户改不了, 其中的诊断不展示
+function withoutArchiveIssues(
+  issues: readonly CoreIssue[],
+  packs: readonly PackSource[],
+): CoreIssue[] {
+  const archiveFolders = [
+    ...new Set(
+      packs.flatMap((pack) => (pack.archive ? [pack.folder] : [])),
+    ),
+  ];
+  if (archiveFolders.length === 0) return [...issues];
+  return issues.filter((issue) => {
+    const filePath = fileUriPath(issue.uri);
+    return (
+      filePath === undefined ||
+      !archiveFolders.some((folder) => isPathInside(filePath, folder))
+    );
+  });
 }
 
 export function emptyWorkspaceSnapshot(): WorkspaceIndex {
@@ -279,7 +312,7 @@ export async function buildWorkspaceSnapshot(
     includeInactiveDiagnostics: input.includeInactiveDiagnostics,
     unknownExtensionSyntax: input.unknownExtensionSyntax,
     itemIds: new Set([
-      ...itemIndex.items.map((item) => item.id),
+      ...itemIndex.items.flatMap((item) => [item.id, ...(item.aliases ?? [])]),
       ...(vanillaItems ?? []),
     ]),
     ...(vanillaBlocks ? { vanillaBlocks } : {}),
@@ -300,6 +333,9 @@ export async function buildWorkspaceSnapshot(
     input.includeInactiveDiagnostics,
   );
 
+  const configuredFeatureRegistry =
+    registry("minecraft:worldgen/feature") ??
+    registry("minecraft:worldgen/configured_feature");
   const crossDomainInput: CrossDomainReferenceInput = {
     images: imageIndex.images,
     items: itemIndex.items,
@@ -314,12 +350,10 @@ export async function buildWorkspaceSnapshot(
       ...(registry("minecraft:painting_variant")
         ? { paintingVariants: registry("minecraft:painting_variant") }
         : {}),
-      ...(registry("minecraft:worldgen/configured_feature")
-        ? {
-            configuredFeatures: registry(
-              "minecraft:worldgen/configured_feature",
-            ),
-          }
+      // 26.3 起 configured feature 注册表叫 minecraft:worldgen/feature (旧名 configured_feature)。
+      // 内置原版数据目前不收录地物 ID, 两个键都不存在时不做原版地物引用检查
+      ...(configuredFeatureRegistry
+        ? { configuredFeatures: configuredFeatureRegistry }
         : {}),
       ...(registry("minecraft:worldgen/placed_feature")
         ? {
@@ -442,8 +476,12 @@ export async function buildWorkspaceSnapshot(
       ),
     ]),
   };
+  const visibleIndex: WorkspaceIndex = {
+    ...index,
+    issues: withoutArchiveIssues(index.issues, input.packs),
+  };
   return {
-    index: { ...index, documents: documentsByUri(index) },
+    index: { ...visibleIndex, documents: documentsByUri(visibleIndex) },
     globalVariables,
   };
 }

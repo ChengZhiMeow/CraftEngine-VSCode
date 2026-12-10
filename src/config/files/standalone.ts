@@ -1,8 +1,16 @@
 import type { SchemaContext, SchemaField } from "../schema/types.js";
+import { CURRENT_CONFIG_VERSION } from "../registry/legacyKeys.js";
 
 import { Messages } from "../../messages.js";
-export const COMMANDS_CONFIG_VERSION = "114";
-export const TRANSLATION_LANG_VERSION = 83;
+// config.yml 与 commands.yml 共用 craft-engine.properties 的 config_version (26.11 为 148)
+export const COMMANDS_CONFIG_VERSION = String(CURRENT_CONFIG_VERSION);
+export const TRANSLATION_LANG_VERSION = 96;
+// 翻译文件的版本键: 26.11 (lang 96) 起 TranslationManagerImpl.java:282 读 ___version___,
+// 升级时 (:326-328) 同时删掉旧的 lang-version 再写入 ___version___
+export const TRANSLATION_VERSION_KEY = "___version___";
+export const LEGACY_TRANSLATION_VERSION_KEY = "lang-version";
+// 已知第一个改读 ___version___ 的 lang 版本 (dev 快照 lang 86 仍读 lang-version)
+export const TRANSLATION_VERSION_KEY_RENAMED_IN = 96;
   // CraftEngine 只把"版本不等于当前"的文件拿去自动升级(Config.java:329-331),
   // 旧版本号的文件本身仍然可用, 所以校验放行扩展支持过的整段版本区间
 export const LEGACY_CONFIG_VERSION = "82";
@@ -311,6 +319,13 @@ export const COMMAND_FEATURES: readonly CommandFeatureDefinition[] = [
     ],
   },
   {
+    // /ce feature loot insert <location> loot <loot_table> [--silent]: 往容器里放入战利品
+    id: "loot",
+    defaultEnabled: true,
+    defaultPermission: "ce.command.admin.loot",
+    defaultUsage: ["/craftengine feature loot", "/ce feature loot"],
+  },
+  {
     id: "place_feature",
     defaultEnabled: true,
     defaultPermission: "ce.command.admin.place_feature",
@@ -592,15 +607,6 @@ export const COMMAND_FEATURES: readonly CommandFeatureDefinition[] = [
     defaultUsage: ["/craftengine debug image", "/ce debug image"],
   },
   {
-    id: "debug_generate_internal_assets",
-    defaultEnabled: false,
-    defaultPermission: "ce.command.debug.generate_internal_assets",
-    defaultUsage: [
-      "/craftengine debug generate-internal-assets",
-      "/ce debug generate-internal-assets",
-    ],
-  },
-  {
     id: "debug_furniture",
     defaultEnabled: true,
     defaultPermission: "ce.command.debug.furniture",
@@ -660,13 +666,19 @@ export const PACK_ROOT_FIELDS: readonly SchemaField[] = [
   }),
 ];
 
+// 只补全新键; 旧的 lang-version 仍按翻译键读入, 由校验按文件声明的版本决定是否放行
 export const TRANSLATION_ROOT_FIELDS: readonly SchemaField[] = [
-  field("lang-version", Messages.src.config.files.standalone.text0012, {
-    snippet: `lang-version: ${TRANSLATION_LANG_VERSION}`,
-    valueProvider: "number",
+  field(TRANSLATION_VERSION_KEY, Messages.src.config.files.standalone.text0012, {
+    snippet: `${TRANSLATION_VERSION_KEY}: "${TRANSLATION_LANG_VERSION}"`,
     values: [String(TRANSLATION_LANG_VERSION)],
   }),
 ];
+
+export function isTranslationVersionKey(key: string): boolean {
+  return (
+    key === TRANSLATION_VERSION_KEY || key === LEGACY_TRANSLATION_VERSION_KEY
+  );
+}
 
 export const TRANSLATION_DYNAMIC_FIELD: SchemaField = field(
   "<translation-key>",
@@ -862,7 +874,9 @@ export function standaloneSchemaForContext(
           };
       }
     case "translation":
-      if (path.length === 1 && path[0] === "lang-version")
+      if (path.length === 1 && path[0] === TRANSLATION_VERSION_KEY)
+        return { file, fields: [], valueKind: "string", unknownKeys: "fixed" };
+      if (path.length === 1 && path[0] === LEGACY_TRANSLATION_VERSION_KEY)
         return { file, fields: [], valueKind: "number", unknownKeys: "fixed" };
       return {
         file,

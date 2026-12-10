@@ -2,7 +2,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { PackSource, ParsedYamlFile } from "../model.js";
-import { TRANSLATION_LIST_SEPARATOR } from "../files/standalone.js";
+import {
+  TRANSLATION_LIST_SEPARATOR,
+  isTranslationVersionKey,
+} from "../files/standalone.js";
 import { canonicalPath } from "../../util/paths.js";
 import { isRecord, isUnknownArray } from "../../util/records.js";
 import { normalizeLanguageLocale } from "./languageCatalog.js";
@@ -116,7 +119,7 @@ export function materializeStandaloneTranslationFile(
 ): ParsedYamlFile {
   const sourceSections = parsed.sections.filter(
     (section) =>
-      section.generated === undefined && section.key !== "lang-version",
+      section.generated === undefined && !isTranslationVersionKey(section.key),
   );
   const normalizedLocale = normalizeLanguageLocale(locale);
   const keys = new Map<

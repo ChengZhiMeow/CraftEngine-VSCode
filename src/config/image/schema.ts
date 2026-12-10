@@ -91,6 +91,22 @@ const GRID_SIZE_FIELD = field(
   },
 );
 
+// CE 26.11 AbstractFontManager.java:549-554: bedrock 必须是映射, 文件图片与 ref 图片都可写
+const BEDROCK_FIELD = field(
+  "bedrock",
+  "基岩版 (Geyser) 专用设置 (CE 26.11+)",
+  { snippet: "bedrock:\n  ui_image: ${0:true}" },
+);
+const BEDROCK_FIELDS: readonly SchemaField[] = [
+  {
+    ...bool(
+      "ui_image",
+      "在基岩版容器标题和 HUD 中把该图片的字形作为独立 GUI 图片绘制 (默认 false)",
+    ),
+    aliases: ["ui-image"],
+  },
+];
+
 export const IMAGE_ROOT_FIELDS: readonly SchemaField[] = [
   ENABLE_FIELD,
   DEBUG_FIELD,
@@ -103,6 +119,7 @@ export const IMAGE_ROOT_FIELDS: readonly SchemaField[] = [
   HEIGHT_FIELD,
   ASCENT_FIELD,
   GRID_SIZE_FIELD,
+  BEDROCK_FIELD,
 ];
 
 export const IMAGE_REFERENCE_FIELDS: readonly SchemaField[] = [
@@ -111,12 +128,14 @@ export const IMAGE_REFERENCE_FIELDS: readonly SchemaField[] = [
   { ...REF_FIELD, required: true },
   ROW_FIELD,
   COL_FIELD,
+  BEDROCK_FIELD,
 ];
 
 export function imageFieldsForContext(
   context: SchemaContext,
 ): readonly SchemaField[] {
   const nested = context.path.slice(1);
+  if (nested.length === 1 && nested[0] === "bedrock") return BEDROCK_FIELDS;
   if (nested.length > 0) return [];
   const fields = context.siblingValues.has("ref")
     ? IMAGE_REFERENCE_FIELDS

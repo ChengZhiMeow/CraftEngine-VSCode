@@ -29,9 +29,9 @@ export function compareMinecraftVersions(left: string, right: string): number {
   return Math.sign(versionToInteger(left) - versionToInteger(right));
 }
 
-  // CraftEngine 26.9.2 声明 latest_supported_version=26.3, 配置里的 $$ 版本选择器
-  // 按服务端 MC 版本求值, 因此扩展默认模拟 26.3
-export const DEFAULT_MINECRAFT_VERSION = "26.3";
+  // 配置里的 $$ 版本选择器按服务端 MC 版本求值; 扩展的原版数据基线是 26.4
+  // (CraftEngine 26.11 正式版声明 latest_supported_version=26.3, 26.12 开发版起支持 26.4)
+export const DEFAULT_MINECRAFT_VERSION = "26.4";
 
 export function matchesMinecraftVersion(
   specification: string,

@@ -4,6 +4,7 @@ import {
   BLOCK_PROPERTY_ENUM_VALUES,
   BLOCK_PROPERTY_TYPES,
   BLOCK_PUSH_REACTIONS,
+  BLOCK_RENDERER_OFFSET_TYPES,
   BLOCK_RENDERER_TYPES,
   BLOCK_ROOT_FIELDS,
   BLOCK_SETTING_FIELDS,
@@ -37,6 +38,7 @@ import {
 } from "../../util/identifiers.js";
 import { canonicalPath } from "../../util/paths.js";
 import { Messages } from "../../messages.js";
+import { isVanillaBlockSoundType } from "./soundTypes.js";
 import { isRecord, isUnknownArray } from "../../util/records.js";
 
 export interface BlockBuildOptions {
@@ -660,6 +662,7 @@ function validateVisual(
     );
   }
   validateVisualModels(value, source, pathName, issues);
+  validateAppearanceVariant(value, source, pathName, issues);
 
   const renderer = field(value, [
     "entity_renderer",
@@ -756,12 +759,12 @@ function validateVisual(
         ),
       );
     }
+    const entryPath = isUnknownArray(renderer?.[1])
+      ? `${pathName}.${renderer?.[0] ?? "entity_renderer"}.${index}`
+      : `${pathName}.${renderer?.[0] ?? "entity_renderer"}`;
     if (["item_display", "item", "armor_stand"].includes(type)) {
       const tintSource = field(entry, ["tint_source", "tint-source"]);
       if (tintSource) {
-        const entryPath = isUnknownArray(renderer?.[1])
-          ? `${pathName}.${renderer?.[0] ?? "entity_renderer"}.${index}`
-          : `${pathName}.${renderer?.[0] ?? "entity_renderer"}`;
         validateTintSourceType(
           tintSource[1],
           source,
@@ -771,7 +774,144 @@ function validateVisual(
         );
       }
     }
+    validateRendererOffset(entry.offset, source, `${entryPath}.offset`, issues);
   });
+}
+
+// CE 26.11 BlockEntityRenderOffset#fromConfig: section.getSection("offset"),
+// type 按枚举名 (忽略大小写) 读取, horizontal/vertical 用 getAsDouble(0) 要求不小于 0
+function validateRendererOffset(
+  value: unknown,
+  source: ConfigurationSource,
+  pathName: string,
+  issues: CoreIssue[],
+): void {
+  if (value === undefined || value === null) return;
+  const section = isRecord(value)
+    ? value
+    : isUnknownArray(value) && isRecord(value[0])
+      ? value[0]
+      : undefined;
+  if (!section) {
+    issues.push(
+      issue(
+        source,
+        "invalid-block-renderer-offset",
+        `${pathName} 必须是包含 type/horizontal/vertical 的映射`,
+        "error",
+        pathName,
+      ),
+    );
+    return;
+  }
+  const type = section.type;
+  if (
+    type !== undefined &&
+    type !== null &&
+    (typeof type !== "string" ||
+      !(BLOCK_RENDERER_OFFSET_TYPES as readonly string[]).includes(
+        type.toLowerCase(),
+      ))
+  ) {
+    issues.push(
+      issue(
+        source,
+        "invalid-block-renderer-offset-type",
+        `${pathName}.type 必须是 ${BLOCK_RENDERER_OFFSET_TYPES.join("、")} 之一 (不区分大小写)`,
+        "error",
+        `${pathName}.type`,
+      ),
+    );
+    return;
+  }
+  for (const key of ["horizontal", "vertical"] as const) {
+    const raw = section[key];
+    if (raw === undefined || raw === null) continue;
+    const number =
+      typeof raw === "number"
+        ? raw
+        : typeof raw === "boolean"
+          ? Number(raw)
+          : typeof raw === "string" && raw.trim() !== ""
+            ? Number(raw.replaceAll("_", ""))
+            : Number.NaN;
+    // 非数字的写法由 schema 校验报告, 这里只检查下限
+    if (Number.isFinite(number) && number < 0)
+      issues.push(
+        issue(
+          source,
+          "invalid-block-renderer-offset-value",
+          `${pathName}.${key} 不能小于 0`,
+          "error",
+          `${pathName}.${key}`,
+        ),
+      );
+  }
+}
+
+// CE 26.11 AbstractBlockManager#blockStateVariant 读取外观段上的 x/y/z/uvlock/weight/offset;
+// 但只有 blueprint、texture(s), 以及写了 offset 的字符串 model 才会读外观段.
+// 值的类型 (数字/布尔) 由 schema 校验, 这里只检查 CE 额外的约束
+function validateAppearanceVariant(
+  value: Readonly<Record<string, unknown>>,
+  source: ConfigurationSource,
+  pathName: string,
+  issues: CoreIssue[],
+): void {
+  const present = ["x", "y", "z", "uvlock", "weight", "offset"].filter(
+    (key) => value[key] !== undefined && value[key] !== null,
+  );
+  if (present.length === 0 || booleanValue(value.transparent) === true) return;
+  const models = field(value, ["model", "models"]);
+  const effective =
+    field(value, ["blueprint"]) !== undefined ||
+    field(value, ["texture", "textures"]) !== undefined ||
+    (typeof models?.[1] === "string" && present.includes("offset"));
+  if (!effective) {
+    const reason =
+      models === undefined
+        ? "没有 model/texture/blueprint"
+        : typeof models[1] === "string"
+          ? "字符串 model 只有同时写了 offset 时才读取这些键"
+          : `${models[0]} 为映射或列表时, 这些键应写在每个模型条目里`;
+    for (const key of present)
+      issues.push(
+        issue(
+          source,
+          "ineffective-block-appearance-variant-field",
+          `${pathName}.${key} 不会生效: ${reason}`,
+          "information",
+          `${pathName}.${key}`,
+          true,
+        ),
+      );
+    return;
+  }
+  for (const key of ["x", "y", "z"]) {
+    const rotation = integerLiteral(value[key]);
+    if (rotation !== undefined && rotation % 90 !== 0)
+      issues.push(
+        issue(
+          source,
+          "invalid-block-appearance-rotation",
+          `${pathName}.${key} 必须是 90 的整数倍`,
+          "error",
+          `${pathName}.${key}`,
+        ),
+      );
+  }
+  const weight = integerLiteral(value.weight);
+  if (weight !== undefined && weight <= 0)
+    issues.push(
+      issue(
+        source,
+        "invalid-block-appearance-weight",
+        `${pathName}.weight 应为正整数`,
+        "warning",
+        `${pathName}.weight`,
+      ),
+    );
+  validateModelOffset(value.offset, source, `${pathName}.offset`, issues);
 }
 
 function resourceId(value: unknown): boolean {
@@ -796,6 +936,47 @@ function vector3(value: unknown): boolean {
     entries.every(
       (entry) => typeof entry === "number" && Number.isFinite(entry),
     )
+  );
+}
+
+// ConfigValue#getAsVector3f: 数字、1 或 3 个元素的列表、去掉下划线后按逗号拆成 1 或 3 段的字符串;
+// 结果必须是有限值 (AbstractBlockManager#blockStateVariant 对非有限值报 PARSE_VEC3_FAILED)
+function modelOffsetVector(value: unknown): boolean {
+  const parse = (entry: unknown): number =>
+    typeof entry === "number"
+      ? entry
+      : typeof entry === "string" && entry.trim() !== ""
+        ? Number(entry.trim())
+        : Number.NaN;
+  const entries =
+    typeof value === "number"
+      ? [value]
+      : typeof value === "string"
+        ? value.replaceAll("_", "").split(",")
+        : isUnknownArray(value)
+          ? value
+          : [];
+  return (
+    (entries.length === 1 || entries.length === 3) &&
+    entries.every((entry) => Number.isFinite(parse(entry)))
+  );
+}
+
+function validateModelOffset(
+  value: unknown,
+  source: ConfigurationSource,
+  pathName: string,
+  issues: CoreIssue[],
+): void {
+  if (value === undefined || value === null || modelOffsetVector(value)) return;
+  issues.push(
+    issue(
+      source,
+      "invalid-block-model-offset",
+      `${pathName} 必须是有限的三维向量: [x, y, z]、"x,y,z" 或单个数字 (单位: 像素)`,
+      "error",
+      pathName,
+    ),
   );
 }
 
@@ -1030,6 +1211,7 @@ function validateModel(
       case "weight":
       case "generation":
       case "blueprint":
+      case "offset":
         break;
       default:
         issues.push(
@@ -1124,6 +1306,7 @@ function validateModel(
       );
     }
   }
+  validateModelOffset(raw.offset, source, `${pathName}.offset`, issues);
   if (raw.generation !== undefined)
     validateGeneration(
       raw.generation,
@@ -1523,6 +1706,62 @@ function validateSchemaValues(
   }
 }
 
+// CE 26.11 BlockSettingsModifiers: sounds 为字符串时按原版 SoundType 名称 (忽略大小写) 查找,
+// 否则读取 break/step/place/hit/fall 映射; particle 为字符串时是物品 ID (item 粒子),
+// 否则读取 break/step/hit/fall 映射. 映射内部的字段由 schema 校验
+function validateSoundAndParticleSettings(
+  settings: Readonly<Record<string, unknown>>,
+  source: ConfigurationSource,
+  pathName: string,
+  issues: CoreIssue[],
+): void {
+  for (const [key, value] of Object.entries(settings)) {
+    const name = key.replace(/#.*$/u, "").replaceAll("-", "_");
+    if (name !== "sounds" && name !== "particle") continue;
+    if (value === undefined || value === null || isRecord(value)) continue;
+    if (isUnknownArray(value) && isRecord(value[0])) continue;
+    const valuePath = `${pathName}.${key}`;
+    if (typeof value === "string" && value.includes("${")) continue;
+    if (name === "sounds") {
+      if (typeof value !== "string")
+        issues.push(
+          issue(
+            source,
+            "invalid-block-sounds",
+            `${valuePath} 必须是声音映射 (break/step/place/hit/fall) 或原版 SoundType 名称`,
+            "error",
+            valuePath,
+          ),
+        );
+      // 名称依赖服务端版本 (反射查找 SoundType 静态字段), 本地列表之外只给警告
+      else if (!isVanillaBlockSoundType(value))
+        issues.push(
+          issue(
+            source,
+            "unknown-block-sound-type",
+            `${valuePath}: 未知的原版 SoundType“${value}”, CE 加载时会报错 Invalid sound type (列表取自 Minecraft 26.3 SoundType 与 26.4 block_sound_set, 更新的版本可能新增名称)`,
+            "warning",
+            valuePath,
+          ),
+        );
+      continue;
+    }
+    if (
+      typeof value !== "string" ||
+      !isValidIdentifier(makeIdentifier(value.toLowerCase(), "minecraft"))
+    )
+      issues.push(
+        issue(
+          source,
+          "invalid-block-particle",
+          `${valuePath} 必须是物品 ID 或包含 break/step/hit/fall 的映射`,
+          "error",
+          valuePath,
+        ),
+      );
+  }
+}
+
 function validateSettings(
   raw: Readonly<Record<string, unknown>>,
   source: ConfigurationSource,
@@ -1632,6 +1871,7 @@ function validateSettings(
       );
     }
   }
+  validateSoundAndParticleSettings(raw.settings, source, "settings", issues);
   const pushReaction = field(raw.settings, ["push_reaction", "push-reaction"]);
   if (pushReaction) {
     const value = scalarText(pushReaction[1])?.toLowerCase();
@@ -1911,7 +2151,13 @@ function parseBlock(
               `${variantPath}.settings`,
             ),
           );
-        }
+        } else if (isRecord(variant.settings))
+          validateSoundAndParticleSettings(
+            variant.settings,
+            source,
+            `${variantPath}.settings`,
+            issues,
+          );
       }
     } else if (appearances.length > 1) {
       issues.push(

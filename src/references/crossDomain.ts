@@ -131,7 +131,12 @@ function buildReferenceIndex(input: CrossDomainReferenceInput): ReferenceIndex {
     mutableIds.set(kind, byRoot);
   };
   for (const image of input.images) add("image", image);
-  for (const item of input.items) add("item", item);
+  for (const item of input.items) {
+    add("item", item);
+    // CE 26.11 的物品别名与真实 ID 一样可被引用
+    for (const alias of item.aliases ?? [])
+      add("item", { id: alias, source: item.source });
+  }
   for (const block of input.blocks) add("block", block);
   for (const resource of input.genericResources) add(resource.kind, resource);
   return { ids: mutableIds, packNamespaces: mutablePackNamespaces };
@@ -830,15 +835,29 @@ function validateBlockStateValue(
   allowDirectState: boolean,
 ): void {
   if (typeof value === "string") {
-    if (allowDirectState)
-      validateWorldgenBlockReference(source, fieldPath, value, context, true);
+    // CE 的状态编解码器接受带属性的状态字符串; 新版原版 BlockState.CODEC
+    // (26.4 源码确认) 也接受纯方块 ID 字符串, 表示该方块的默认状态
+    validateWorldgenBlockReference(
+      source,
+      fieldPath,
+      value,
+      context,
+      allowDirectState,
+    );
     return;
   }
-  if (!isRecord(value) || !Object.hasOwn(value, "Name")) return;
+  if (!isRecord(value)) return;
+  // 26.2 及更早写 Name / Properties, 26.3 起写 id / properties
+  const key = Object.hasOwn(value, "Name")
+    ? "Name"
+    : Object.hasOwn(value, "id")
+      ? "id"
+      : undefined;
+  if (key === undefined) return;
   validateWorldgenBlockReference(
     source,
-    at(fieldPath, "Name"),
-    value.Name,
+    at(fieldPath, key),
+    value[key],
     context,
     false,
   );
@@ -964,6 +983,14 @@ function validateBlockStateProvider(
   context: ValidationContext,
 ): void {
   if (!isRecord(value)) return;
+  if (
+    !Object.hasOwn(value, "type") &&
+    (Object.hasOwn(value, "id") || Object.hasOwn(value, "Name"))
+  ) {
+    // 新版 BlockStateProvider.CODEC 也接受直接写的方块状态 {id, properties}
+    validateBlockStateValue(value, source, fieldPath, context, false);
+    return;
+  }
   const type = typeInNamespace(value.type, "minecraft");
   if (!type) return;
   const selected = `${type[0]}:${type[1]}`;
@@ -984,7 +1011,9 @@ function validateBlockStateProvider(
   }
   if (
     selected === "craftengine:weighted_state_provider" ||
-    selected === "minecraft:weighted_state_provider"
+    selected === "minecraft:weighted_state_provider" ||
+    // 新版短名 (26.3 起 CE 官方子包使用)
+    selected === "minecraft:weighted"
   ) {
     if (!Object.hasOwn(value, "entries")) return;
     const entries = value.entries;
@@ -1005,7 +1034,12 @@ function validateBlockStateProvider(
     });
     return;
   }
-  if (selected === "craftengine:randomized_int_state_provider") {
+  if (
+    selected === "craftengine:randomized_int_state_provider" ||
+    // 新版短名: 这些类型的 source 是嵌套的方块状态提供器
+    selected === "minecraft:randomized_int" ||
+    selected === "minecraft:copy_properties"
+  ) {
     if (Object.hasOwn(value, "source")) {
       validateBlockStateProvider(
         value.source,
@@ -1033,13 +1067,33 @@ function validateBlockStateProvider(
     }
     return;
   }
+  if (selected === "minecraft:rotated") {
+    // 新版 (26.4 源码确认) RotatedBlockProvider: state 是嵌套的方块状态提供器
+    if (Object.hasOwn(value, "state")) {
+      validateBlockStateProvider(
+        value.state,
+        source,
+        at(fieldPath, "state"),
+        context,
+      );
+    }
+    return;
+  }
   if (
-    (selected !== "minecraft:rule_based_state_provider" &&
-      // 同上: 26.3 起官方配置写 minecraft:rule_based
-      selected !== "minecraft:rule_based") ||
-    !Object.hasOwn(value, "rules")
+    selected !== "minecraft:rule_based_state_provider" &&
+    // 同上: 26.3 起官方配置写 minecraft:rule_based
+    selected !== "minecraft:rule_based"
   )
     return;
+  if (Object.hasOwn(value, "fallback")) {
+    validateBlockStateProvider(
+      value.fallback,
+      source,
+      at(fieldPath, "fallback"),
+      context,
+    );
+  }
+  if (!Object.hasOwn(value, "rules")) return;
   const rules = value.rules;
   values(rules).forEach((rule, index) => {
     if (!isRecord(rule)) return;

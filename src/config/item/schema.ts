@@ -138,6 +138,11 @@ export const ITEM_ROOT_FIELDS: readonly SchemaField[] = [
     valueProvider: "texture",
   }),
   field("blueprint", "Blockbench .bbmodel 文件或按材质槽位排列的文件列表"),
+  field(
+    "alias",
+    "物品别名 ID 或列表; 配方、战利品、give 等按 ID 查找物品时可用别名, 不覆盖已有自定义物品 (CE 26.11+)",
+    { valueProvider: "item-id" },
+  ),
   mapping("legacy_model", Messages.src.config.item.schema.text0014, [
     "legacy-model",
   ]),
@@ -283,6 +288,16 @@ export const ITEM_SETTING_FIELDS: readonly SchemaField[] = [
   list("drag_repair_item", "拖动物品进行修复的材料与数值规则", [
     "drag-repair-item",
   ]),
+  list(
+    "anvil_repair_material",
+    "可在铁砧上修复该物品的材料与数值规则 (声明在被修复物品上; CE 26.11+)",
+    ["anvil-repair-material"],
+  ),
+  list(
+    "drag_repair_material",
+    "可拖到该物品上进行修复的材料与数值规则 (声明在被修复物品上; CE 26.11+)",
+    ["drag-repair-material"],
+  ),
   number("fuel_time", Messages.src.config.item.schema.text0086, ["fuel-time"]),
   number("break_power", "该物品可满足的自定义方块破坏等级", [
     "break-power",
@@ -458,6 +473,11 @@ const SETTINGS_EQUIPMENT_FIELDS: readonly SchemaField[] = [
     aliases: ["shearing-sound"],
     valueProvider: "sound",
   }),
+  field(
+    "allowed_entities",
+    "可以装备该物品的实体: #实体标签、单个实体 ID 或实体 ID 列表 (CE 26.11+)",
+    { aliases: ["allowed-entities"], valueProvider: "entity-type" },
+  ),
 ];
 
   // equippable 会直接创建或合并 equipment, 不会去顶层查找
@@ -532,6 +552,25 @@ const SETTINGS_NESTED_FIELDS = new Map<string, readonly SchemaField[]>([
     "drag_repair_item",
     [
       list("target", "允许拖入进行修复的物品 ID"),
+      numberProvider("amount", "每个材料修复的固定耐久"),
+      numberProvider("percent", "每个材料修复的最大耐久比例"),
+      field("sound", "成功修复时播放的 SoundData", {
+        valueProvider: "sound",
+      }),
+    ],
+  ],
+  [
+    "anvil_repair_material",
+    [
+      list("material", "可修复该物品的材料: 物品 ID、#物品标签或其列表"),
+      numberProvider("amount", "每个材料修复的固定耐久"),
+      numberProvider("percent", "每个材料修复的最大耐久比例"),
+    ],
+  ],
+  [
+    "drag_repair_material",
+    [
+      list("material", "可拖入修复该物品的材料: 物品 ID、#物品标签或其列表"),
       numberProvider("amount", "每个材料修复的固定耐久"),
       numberProvider("percent", "每个材料修复的最大耐久比例"),
       field("sound", "成功修复时播放的 SoundData", {
@@ -2207,7 +2246,8 @@ const MODEL_TINT_TYPE_DETAILS = {
   "minecraft:dye": Messages.src.config.item.schema.text0479,
   "minecraft:firework": Messages.src.config.item.schema.text0480,
   "minecraft:grass": Messages.src.config.item.schema.text0481,
-  "minecraft:map_color": Messages.src.config.item.schema.text0482,
+  // 原版 26.3 起已移除 map_color 色调来源 (ItemTintSources)
+  "minecraft:map_color": `${Messages.src.config.item.schema.text0482} (原版 26.3 起已移除)`,
   "minecraft:potion": Messages.src.config.item.schema.text0483,
   "minecraft:team": Messages.src.config.item.schema.text0484,
 } satisfies Readonly<Record<(typeof MODEL_TINT_TYPES)[number], string>>;
@@ -2231,7 +2271,8 @@ export const SPECIAL_MODEL_TYPES = [
 ] as const;
 const SPECIAL_MODEL_TYPE_DETAILS = {
   "minecraft:banner": Messages.src.config.item.schema.text0485,
-  "minecraft:bed": Messages.src.config.item.schema.text0486,
+  // 原版 26.2 起 SpecialModelRenderers 不再注册 bed / standing_sign / hanging_sign
+  "minecraft:bed": `${Messages.src.config.item.schema.text0486} (原版 26.2 起已移除)`,
   "minecraft:bell": Messages.src.config.item.schema.text0487,
   "minecraft:book": Messages.src.config.item.schema.text0488,
   "minecraft:chest": Messages.src.config.item.schema.text0489,
@@ -2240,11 +2281,11 @@ const SPECIAL_MODEL_TYPE_DETAILS = {
   "minecraft:decorated_pot": Messages.src.config.item.schema.text0492,
   "minecraft:end_cube": Messages.src.config.item.schema.text0493,
   "minecraft:head": Messages.src.config.item.schema.text0494,
-  "minecraft:hanging_sign": Messages.src.config.item.schema.text0495,
+  "minecraft:hanging_sign": `${Messages.src.config.item.schema.text0495} (原版 26.2 起已移除)`,
   "minecraft:player_head": Messages.src.config.item.schema.text0496,
   "minecraft:shield": Messages.src.config.item.schema.text0497,
   "minecraft:shulker_box": Messages.src.config.item.schema.text0498,
-  "minecraft:standing_sign": Messages.src.config.item.schema.text0499,
+  "minecraft:standing_sign": `${Messages.src.config.item.schema.text0499} (原版 26.2 起已移除)`,
   "minecraft:trident": Messages.src.config.item.schema.text0500,
 } satisfies Readonly<Record<(typeof SPECIAL_MODEL_TYPES)[number], string>>;
 
@@ -2625,9 +2666,12 @@ const SPECIAL_MODEL_FIELDS = new Map<string, readonly SchemaField[]>([
         required: true,
       }),
       number("openness", Messages.src.config.item.schema.text0574),
-      field("orientation", Messages.src.config.item.schema.text0575, {
-        values: ["down", "up", "north", "south", "west", "east"],
-      }),
+      // 原版 26.1 起 ShulkerBoxSpecialRenderer 只读 texture / openness, orientation 被忽略
+      field(
+        "orientation",
+        `${Messages.src.config.item.schema.text0575} (原版 26.1 起忽略)`,
+        { values: ["down", "up", "north", "south", "west", "east"] },
+      ),
     ],
   ],
   [
@@ -2764,6 +2808,8 @@ export const EVENT_TRIGGERS = [
   "step",
   "fall",
   "shoot",
+  // CE 26.11: 玩家丢出物品时触发, cancel_event 可取消丢弃
+  "drop",
 ] as const;
 
 const DATA_NESTED = new Map<string, readonly SchemaField[]>([
@@ -2902,6 +2948,11 @@ const DATA_NESTED = new Map<string, readonly SchemaField[]>([
         aliases: ["shearing-sound"],
         valueProvider: "sound",
       }),
+      field(
+        "allowed_entities",
+        "可以装备该物品的实体: #实体标签、单个实体 ID 或实体 ID 列表 (CE 26.11+)",
+        { aliases: ["allowed-entities"], valueProvider: "entity-type" },
+      ),
     ],
   ],
   [
@@ -3313,8 +3364,9 @@ const UPDATER_FIELDS = new Map<string, readonly SchemaField[]>([
   [
     "transmute",
     [
+      // CE 26.11 起也可以写自定义物品 ID: 先转成其基础材质, 再套用该物品的全部数据
       field("material", Messages.src.config.item.schema.text0656, {
-        valueProvider: "material",
+        valueProvider: "item-id",
       }),
     ],
   ],

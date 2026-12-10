@@ -194,18 +194,29 @@ function rotateZ([x, y, z]: Vector3, angle: number): Vector3 {
   return [x * cosine - y * sine, x * sine + y * cosine, z];
 }
 
+// ItemTransform.apply: Quaternionf.rotationXYZ, 即先绕 Z, 再 Y, 最后 X
 function rotateEuler(vectorValue: Vector3, degrees: Vector3): Vector3 {
   const radians: Vector3 = [
     (degrees[0] * Math.PI) / 180,
     (degrees[1] * Math.PI) / 180,
     (degrees[2] * Math.PI) / 180,
   ];
+  return rotateX(
+    rotateY(rotateZ(vectorValue, radians[2]), radians[1]),
+    radians[0],
+  );
+}
+
+// CuboidRotation 的旋转: Matrix4f.rotationZYX, 即先绕 X, 再 Y, 最后 Z
+function rotateCuboid(vectorValue: Vector3, radians: Vector3): Vector3 {
   return rotateZ(
     rotateY(rotateX(vectorValue, radians[0]), radians[1]),
     radians[2],
   );
 }
 
+// 旧写法 {origin, axis, angle} (axis 不区分大小写) 或 26.x 欧拉写法 {origin, x, y, z};
+// rescale 的逐轴系数是 1 / max(|R·单位轴| 的分量), 在旋转之前作用
 function rotateElement(point: Vector3, rotation: unknown): Vector3 {
   if (!isRecord(rotation)) return point;
   const origin = vector(rotation.origin, [8, 8, 8]);
@@ -214,23 +225,33 @@ function rotateElement(point: Vector3, rotation: unknown): Vector3 {
     point[1] - origin[1],
     point[2] - origin[2],
   ];
-  const angle = ((Number(rotation.angle) || 0) * Math.PI) / 180;
-  let rotated =
-    rotation.axis === "x"
-      ? rotateX(relative, angle)
-      : rotation.axis === "y"
-        ? rotateY(relative, angle)
-        : rotateZ(relative, angle);
+  const radians = (value: unknown): number =>
+    ((Number(value) || 0) * Math.PI) / 180;
+  let angles: Vector3;
+  if (rotation.axis !== undefined || rotation.angle !== undefined) {
+    const axis =
+      typeof rotation.axis === "string" ? rotation.axis.toLowerCase() : "";
+    const angle = radians(rotation.angle);
+    angles = [
+      axis === "x" ? angle : 0,
+      axis === "y" ? angle : 0,
+      axis === "z" ? angle : 0,
+    ];
+  } else angles = [radians(rotation.x), radians(rotation.y), radians(rotation.z)];
+  if (angles.every((angle) => angle === 0)) return point;
+  let scaled = relative;
   if (rotation.rescale === true) {
-    const factor =
-      Math.abs(Math.cos(angle)) < 0.0001 ? 1 : 1 / Math.abs(Math.cos(angle));
-    if (rotation.axis !== "x")
-      rotated = [rotated[0] * factor, rotated[1], rotated[2]];
-    if (rotation.axis !== "y")
-      rotated = [rotated[0], rotated[1] * factor, rotated[2]];
-    if (rotation.axis !== "z")
-      rotated = [rotated[0], rotated[1], rotated[2] * factor];
+    const factor = (unit: Vector3): number => {
+      const largest = Math.max(...rotateCuboid(unit, angles).map(Math.abs));
+      return largest > 1e-6 ? 1 / largest : 1;
+    };
+    scaled = [
+      relative[0] * factor([1, 0, 0]),
+      relative[1] * factor([0, 1, 0]),
+      relative[2] * factor([0, 0, 1]),
+    ];
   }
+  const rotated = rotateCuboid(scaled, angles);
   return [
     rotated[0] + origin[0],
     rotated[1] + origin[1],
@@ -344,16 +365,26 @@ function transformLayerPoint(
   return transformed;
 }
 
+// FaceBakery.defaultFaceUV
 function defaultUv(
   direction: string,
   from: Vector3,
   to: Vector3,
 ): [number, number, number, number] {
-  if (direction === "up" || direction === "down")
-    return [from[0], from[2], to[0], to[2]];
-  if (direction === "east" || direction === "west")
-    return [from[2], 16 - to[1], to[2], 16 - from[1]];
-  return [from[0], 16 - to[1], to[0], 16 - from[1]];
+  switch (direction) {
+    case "down":
+      return [from[0], 16 - to[2], to[0], 16 - from[2]];
+    case "up":
+      return [from[0], from[2], to[0], to[2]];
+    case "south":
+      return [from[0], 16 - to[1], to[0], 16 - from[1]];
+    case "west":
+      return [from[2], 16 - to[1], to[2], 16 - from[1]];
+    case "east":
+      return [16 - to[2], 16 - to[1], 16 - from[2], 16 - from[1]];
+    default:
+      return [16 - to[0], 16 - to[1], 16 - from[0], 16 - from[1]];
+  }
 }
 
 function faceVertices(
@@ -1137,9 +1168,12 @@ export class MaterialIconService {
     );
     if (layer.special)
       return this.renderSpecial(target, model, layer, source, sharedDepth);
-    const layerKeys = Object.keys(model.textures)
-      .filter((key) => /^layer\d+$/u.test(key))
-      .sort((left, right) => Number(left.slice(5)) - Number(right.slice(5)));
+    // ItemModelGenerator: 只认 layer0..layer4, 遇到第一个缺失的层就停止
+    const layerKeys: string[] = [];
+    for (let index = 0; index < 5; index += 1) {
+      if (!Object.hasOwn(model.textures, `layer${index}`)) break;
+      layerKeys.push(`layer${index}`);
+    }
     if (model.generated || (!model.elements && layerKeys.length > 0)) {
       let rendered = false;
       for (const key of layerKeys) {
@@ -1165,8 +1199,17 @@ export class MaterialIconService {
       const to = vector(rawElement.to, [16, 16, 16]);
       if (!isRecord(rawElement.faces)) continue;
       for (const [direction, rawFace] of Object.entries(rawElement.faces)) {
-        if (!isRecord(rawFace) || typeof rawFace.texture !== "string") continue;
-        const textureId = this.textureId(model, rawFace.texture);
+        if (!isRecord(rawFace)) continue;
+        // 面的 texture 也可以是 {sprite, force_translucent} 对象
+        const faceTexture =
+          typeof rawFace.texture === "string"
+            ? rawFace.texture
+            : isRecord(rawFace.texture) &&
+                typeof rawFace.texture.sprite === "string"
+              ? rawFace.texture.sprite
+              : undefined;
+        if (faceTexture === undefined) continue;
+        const textureId = this.textureId(model, faceTexture);
         if (!textureId) continue;
         const texture = await this.loadTexture(textureId, source);
         const rawUv = isUnknownArray(rawFace.uv)
@@ -1200,7 +1243,13 @@ export class MaterialIconService {
           Number.isInteger(tintIndex) && tintIndex >= 0
             ? tintColor(layer.tints[tintIndex])
             : 0xffffff;
-        const shade = shadeFor(direction, model.guiLight);
+        // 26.3+ shade_direction_override 指定按哪个方向计算明暗
+        const shade = shadeFor(
+          typeof rawElement.shade_direction_override === "string"
+            ? rawElement.shade_direction_override
+            : direction,
+          model.guiLight,
+        );
         drawTriangle(
           target,
           depth,

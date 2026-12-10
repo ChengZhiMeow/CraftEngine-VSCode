@@ -1,4 +1,4 @@
-import { MINECRAFT_26_2_ENTITY_DIMENSIONS } from "@craftengine/host/entity-dimensions";
+import { MINECRAFT_26_4_ENTITY_DIMENSIONS } from "@craftengine/host/entity-dimensions";
 
 import type {
   FurnitureHitboxDefinition,
@@ -259,7 +259,7 @@ function furnitureHitboxGeometry(
     }
     case "custom": {
       const dimensions = hitbox.entityType
-        ? MINECRAFT_26_2_ENTITY_DIMENSIONS[hitbox.entityType]
+        ? MINECRAFT_26_4_ENTITY_DIMENSIONS[hitbox.entityType]
         : undefined;
       if (!dimensions)
         return [

@@ -6,6 +6,7 @@ import type {
   ConfigurationCandidateInput,
   ConfigurationSource,
 } from "../model.js";
+import { vanillaBlockSoundChannels } from "../block/soundTypes.js";
 import { localRegistryDiscriminator } from "../registry/discriminators.js";
 import type { SoundDataReference } from "./model.js";
 
@@ -453,6 +454,7 @@ const EVENT_TRIGGERS = new Set([
   "fall",
   "shoot",
   "break",
+  "drop",
 ]);
 
 // 和采集函数类型一样, 扩展插件注册的触发器在这里分辨不了, 一律跳过
@@ -714,6 +716,30 @@ function collectInlineLoot(
   collectLootTable(collector, selected[1], appendPath(pathName, selected[0]));
 }
 
+// CE 26.11: settings.sounds 可以写原版 SoundType 名称, 由 SoundUtils 按原版比例推导五个通道;
+// 每个通道都记为一条指向该字符串的声音引用, 未知名称由 schema 校验报告
+function collectVanillaBlockSoundType(
+  collector: SoundReferenceCollector,
+  value: string,
+  pathName: string,
+): void {
+  const channels = vanillaBlockSoundChannels(value);
+  if (channels === undefined) return;
+  const range = exactValueRange(collector.source, pathName);
+  for (const channel of channels)
+    collector.result.push({
+      eventId: normalizeSoundDataId(channel.event),
+      path: appendPath(pathName, channel.channel),
+      volume: channel.volume,
+      pitch: channel.pitch,
+      source: collector.source,
+      range,
+      idRange: range,
+      volumeRange: range,
+      pitchRange: range,
+    });
+}
+
 function collectBlockSettings(
   collector: SoundReferenceCollector,
   value: unknown,
@@ -722,6 +748,14 @@ function collectBlockSettings(
   if (!isRecord(value)) return;
   for (const [key, setting] of Object.entries(value)) {
     if (sectionKey(key).replaceAll("-", "_") !== "sounds") continue;
+    if (typeof setting === "string") {
+      collectVanillaBlockSoundType(
+        collector,
+        setting,
+        appendPath(pathName, key),
+      );
+      continue;
+    }
     collectSoundChannels(collector, setting, appendPath(pathName, key), {
       break: { volume: 1, pitch: 0.8 },
       step: { volume: 0.15, pitch: 1 },
@@ -861,7 +895,10 @@ function collectItem(
           setting.sounds,
           appendPath(settingPath, "sounds"),
         );
-      } else if (type === "drag_repair_item") {
+      } else if (
+        type === "drag_repair_item" ||
+        type === "drag_repair_material"
+      ) {
         (isUnknownArray(setting) ? setting : [setting]).forEach(
           (entry, index) => {
             if (!isRecord(entry) || entry.sound === undefined) return;

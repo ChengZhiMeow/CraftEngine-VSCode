@@ -9,25 +9,33 @@ import { isPathInside, samePath } from "../../util/paths.js";
 import { isRecord } from "../../util/records.js";
 import { Messages } from "../../messages.js";
 import { resourceLogicalPath } from "../catalog.js";
+import {
+  MINECRAFT_ASSET_INDEX_ID,
+  MINECRAFT_ASSET_INDEX_SHA1,
+  MINECRAFT_ASSET_INDEX_SIZE,
+  MINECRAFT_BASELINE_VERSION,
+  MINECRAFT_CLIENT_SHA1,
+  MINECRAFT_CLIENT_SIZE,
+} from "../baseline.js";
 
 const BMCLAPI = "https://bmclapi2.bangbang93.com";
-const MINECRAFT_VERSION = "26.2";
-const CLIENT_SHA1 = "2dc72797acbc1b63fc16a11c4ac393605f453754";
-const ASSET_INDEX_SHA1 = "49da57a9512de46382d2fe4b68af047fea7a16f9";
+const MINECRAFT_VERSION = MINECRAFT_BASELINE_VERSION;
+const CLIENT_SHA1 = MINECRAFT_CLIENT_SHA1;
+const ASSET_INDEX_SHA1 = MINECRAFT_ASSET_INDEX_SHA1;
 const BASELINE_HASH = createHash("sha256")
   .update(`${MINECRAFT_VERSION}:${CLIENT_SHA1}:${ASSET_INDEX_SHA1}`)
   .digest("hex");
 const OFFLINE_SOUND_CONCURRENCY = 64;
 
 const BASELINE = {
-  clientSize: 39_193_383,
-  assetIndexId: "32",
-  assetIndexSize: 586_366,
+  clientSize: MINECRAFT_CLIENT_SIZE,
+  assetIndexId: MINECRAFT_ASSET_INDEX_ID,
+  assetIndexSize: MINECRAFT_ASSET_INDEX_SIZE,
   externalAssets: [
     {
       path: "minecraft/lang/zh_cn.json",
-      hash: "d08b7239b6e67d6c2b61809ae2a075df3136f8fb",
-      size: 532_430,
+      hash: "de1ae476a280886cd270351333c1f05e4ee9c5a5",
+      size: 572_722,
     },
     {
       path: "minecraft/font/include/unifont.json",
@@ -56,8 +64,8 @@ const BASELINE = {
     },
     {
       path: "minecraft/sounds.json",
-      hash: "9ac006d5537ed0fa4a7bcd1eccfc505155847686",
-      size: 626_160,
+      hash: "47dd42d1c6987234530b4efc0d44d3c3eaebd7c7",
+      size: 656_035,
     },
   ],
 } as const;
@@ -825,7 +833,7 @@ export class VanillaAssetStore {
     options.report?.({
       stage: "metadata",
       message: Messages.src.minecraft.assets.store.text0016,
-      file: "26.2.json",
+      file: `${MINECRAFT_VERSION}.json`,
     });
     const versionPath = path.join(root, "version.json");
     const versionBytes = await fetchBytesWithRetry(

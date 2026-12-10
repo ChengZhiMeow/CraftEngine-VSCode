@@ -1,11 +1,13 @@
 export interface LegacyKeyRule {
   readonly path: string;
   readonly removedIn: number;
+  // 只在开发快照里短暂存在过的键: 声明版本早于 addedIn 时同样不放行
+  readonly addedIn?: number;
   readonly replacement?: string;
 }
 
-// CraftEngine 26.9.2 的 config.yml 版本, 与 files/standalone.ts 的 COMMANDS_CONFIG_VERSION 同步
-export const CURRENT_CONFIG_VERSION = 114;
+// CraftEngine 26.11 的 config.yml 版本; files/standalone.ts 的 COMMANDS_CONFIG_VERSION 由它派生
+export const CURRENT_CONFIG_VERSION = 148;
 
 // CraftEngine 历史上存在、之后被删掉的键: 文件声明版本低于 removedIn 时,
 // 这些键在当时合法, 不再按「未知字段」报错。
@@ -100,6 +102,27 @@ export const LEGACY_KEYS: readonly LegacyKeyRule[] = [
   // config.yml: 反序列化组件缓存整段删除; 26.9 (109) 默认配置里还有 cache.json-to-component,
   // 26.9.2 (114) 的 Config.java 已无读取点
   { path: "cache", removedIn: 114 },
+  // config.yml: 隐藏的旧 Bedrock 设置整段删除; 5c66bd6f1 (116) 仍有读取点, 1353649e9 (117) 删除。
+  // enable 改为 bedrock.enable, player-prefix 改为 bedrock.additional-identification.name-prefix
+  {
+    path: "bedrock-edition-support",
+    removedIn: 117,
+    replacement: "bedrock",
+  },
+  // config.yml: 区块缓存系统整段删除; dev 快照 118 仍在读 (26.9.2 Config.java:567-571), 26.11 (148) 无
+  { path: "chunk-system.cache-system", removedIn: 148 },
+  { path: "chunk-system.cache-mode", removedIn: 148 },
+  { path: "chunk-system.async-write", removedIn: 148 },
+  { path: "chunk-system.async-read", removedIn: 148 },
+  // config.yml: 世界引用泄漏缓解项删除; 118 仍在读 (26.9.2 Config.java:408), 148 无
+  { path: "misc.fix-world-memory-leak", removedIn: 148 },
+  // config.yml: 仅在 dev 快照 118 (0a3b5e2e7) 出现过的基岩版主包名称与描述, 26.11 移到 bedrock.main-pack
+  {
+    path: "resource-pack.bedrock",
+    addedIn: 118,
+    removedIn: 148,
+    replacement: "bedrock.main-pack",
+  },
 ];
 
 function normalizedKeyPath(path: string): string {
@@ -118,6 +141,7 @@ export function legacyKeyAccepted(
   const normalized = `.${normalizedKeyPath(fieldPath)}.`;
   for (const rule of LEGACY_KEYS) {
     if (version >= rule.removedIn) continue;
+    if (rule.addedIn !== undefined && version < rule.addedIn) continue;
     if (normalized.includes(`.${normalizedKeyPath(rule.path)}.`)) return true;
   }
   return false;

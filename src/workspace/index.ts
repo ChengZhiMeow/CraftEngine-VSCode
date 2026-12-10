@@ -97,7 +97,7 @@ interface PngCacheEntry {
   readonly height: number;
 }
 
-const WATCHED_GLOB = "**/*.{yml,yaml,png,json,mcmeta,ogg,js,bbmodel}";
+const WATCHED_GLOB = "**/*.{yml,yaml,png,json,mcmeta,ogg,js,bbmodel,zip}";
 
 type WatchEventKind = "create" | "change" | "delete";
 
@@ -185,7 +185,8 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
     if (kind === "change" && (isBlueprint || isScript)) return;
     if (uri.path.toLowerCase().endsWith(".png"))
       this.pngCache.delete(canonicalPath(uri.fsPath));
-    if (/\.(?:png|json|mcmeta|ogg)$/iu.test(uri.path))
+    // ZIP 资源包 (CE 26.11) 内的资源随 ZIP 一起变化
+    if (/\.(?:png|json|mcmeta|ogg|zip)$/iu.test(uri.path))
       this.resourceFilesDirty = true;
     if (isBlueprint) this.blueprintFilesDirty = true;
     if (isScript) this.scriptFilesDirty = true;

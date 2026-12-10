@@ -14,12 +14,28 @@ interface PalettedPermutationSource {
   readonly separator: string;
 }
 
-function assetPath(identifier: string, folder: "atlases" | "textures"): string {
+function assetPath(
+  identifier: string,
+  folder: "atlases" | "textures" | "textures/palettes",
+): string {
   const [namespace, value] = splitIdentifier(
     makeIdentifier(identifier, "minecraft"),
     "minecraft",
   );
-  return `assets/${namespace}/${folder}/${value}.${folder === "textures" ? "png" : "json"}`;
+  return `assets/${namespace}/${folder}/${value}.${folder === "atlases" ? "json" : "png"}`;
+}
+
+// Minecraft 26.3 起色板从 textures/palettes/<id>.png 读取 (Palette.ID_CONVERTER),
+// 例如 palette_key: minecraft:trim_base; 26.2 及更早直接读 textures/<id>.png
+// (palette_key: minecraft:trims/color_palettes/trim_palette)。先按新路径读, 找不到再按旧路径读。
+async function readPalette(
+  identifier: string,
+  readAsset: PalettedAssetReader,
+): Promise<Buffer | undefined> {
+  return (
+    (await readAsset(assetPath(identifier, "textures/palettes"))) ??
+    (await readAsset(assetPath(identifier, "textures")))
+  );
 }
 
 function parseSource(value: unknown): PalettedPermutationSource | undefined {
@@ -154,8 +170,8 @@ export async function derivePalettedTexture(
       const [sourceBytes, paletteKeyBytes, targetPaletteBytes] =
         await Promise.all([
           readAsset(assetPath(match.texture, "textures")),
-          readAsset(assetPath(source.paletteKey, "textures")),
-          readAsset(assetPath(match.palette, "textures")),
+          readPalette(source.paletteKey, readAsset),
+          readPalette(match.palette, readAsset),
         ]);
       if (!sourceBytes || !paletteKeyBytes || !targetPaletteBytes)
         return undefined;

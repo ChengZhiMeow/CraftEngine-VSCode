@@ -2,7 +2,7 @@
   "name": "craftengine-yaml",
   "displayName": "CraftEngine",
   "description": "橙汁喵开发的 CraftEngine 配置预览引擎",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "ChengZhiMeow",
   "publisher": "ChengZhiMeow",
   "license": "MIT",
@@ -76,12 +76,12 @@
       },
       {
         "command": "craftengineYaml.redownloadMinecraftAssets",
-        "title": "重新下载 Minecraft 26.2 资源",
+        "title": "重新下载 Minecraft 26.4 资源",
         "category": "CraftEngine"
       },
       {
         "command": "craftengineYaml.importMinecraftAssets",
-        "title": "使用 Minecraft 26.2 离线素材包",
+        "title": "使用 Minecraft 26.4 离线素材包",
         "category": "CraftEngine"
       },
       {

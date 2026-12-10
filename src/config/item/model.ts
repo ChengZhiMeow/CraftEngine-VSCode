@@ -20,4 +20,6 @@ export interface ItemDefinition {
   readonly equipmentSlot?: string;
   readonly behaviors: readonly unknown[];
   readonly claimsModelSlot: boolean;
+  // CE 26.11 的 alias: 按 ID 查找物品时可用的别名 (已归一化为小写完整标识符)
+  readonly aliases?: readonly string[];
 }

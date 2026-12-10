@@ -37,13 +37,18 @@ import { registerMaterialCommand } from "./commands/material.js";
 import { registerIndexCommands } from "./commands/index.js";
 import { registerOfflineAssetsCommand } from "./commands/offlineAssets.js";
 import { isRecord } from "./util/records.js";
+import { MINECRAFT_CATALOG_FILE } from "./minecraft/baseline.js";
 
 import { Messages } from "./messages.js";
 export async function activate(
   context: vscode.ExtensionContext,
 ): Promise<void> {
   const minecraft = await MinecraftCatalog.load(
-    path.join(context.extensionUri.fsPath, "resources", "minecraft-26.2.json"),
+    path.join(
+      context.extensionUri.fsPath,
+      "resources",
+      MINECRAFT_CATALOG_FILE,
+    ),
   );
   const vanillaCatalog = minecraft.vanilla;
   const vanillaSounds = minecraft.sounds;

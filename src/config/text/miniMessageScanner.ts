@@ -1302,6 +1302,8 @@ function collectStandaloneText(collector: ConsumerCollector): void {
   }
   if (
     standalone.kind !== "translation" ||
+    // 翻译文件版本键: 26.11 起为 ___version___, 旧文件为 lang-version
+    section.key === "___version___" ||
     semantic(section.key) === "lang_version"
   )
     return;

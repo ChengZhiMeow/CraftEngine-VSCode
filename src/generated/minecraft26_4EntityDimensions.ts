@@ -1,5 +1,5 @@
-// 这个文件由 Minecraft 26.2 客户端生成, 手动修改会被覆盖
-export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
+// 这个文件由 Minecraft 26.4 客户端生成, 手动修改会被覆盖
+export const MINECRAFT_26_4_ENTITY_DIMENSIONS = Object.freeze({
   "minecraft:acacia_boat": {
     width: 1.375,
     height: 0.5625,
@@ -198,6 +198,12 @@ export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
     fixed: false,
     passengerAttachment: 1.7,
   },
+  "minecraft:cushion": {
+    width: 1,
+    height: 0.25,
+    fixed: false,
+    passengerAttachment: 0.25,
+  },
   "minecraft:dark_oak_boat": {
     width: 1.375,
     height: 0.5625,
@@ -336,6 +342,12 @@ export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
     fixed: false,
     passengerAttachment: 0.375,
   },
+  "minecraft:frostbite": {
+    width: 0.6,
+    height: 1.95,
+    fixed: false,
+    passengerAttachment: 2.0125,
+  },
   "minecraft:furnace_minecart": {
     width: 0.98,
     height: 0.7,
@@ -407,6 +419,12 @@ export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
     height: 1.95,
     fixed: false,
     passengerAttachment: 2.075,
+  },
+  "minecraft:ice_ball": {
+    width: 0.25,
+    height: 0.25,
+    fixed: false,
+    passengerAttachment: 0.25,
   },
   "minecraft:illusioner": {
     width: 0.6,
@@ -629,6 +647,18 @@ export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
     height: 1.4,
     fixed: false,
     passengerAttachment: 1.4,
+  },
+  "minecraft:poplar_boat": {
+    width: 1.375,
+    height: 0.5625,
+    fixed: false,
+    passengerAttachment: 0.5625,
+  },
+  "minecraft:poplar_chest_boat": {
+    width: 1.375,
+    height: 0.5625,
+    fixed: false,
+    passengerAttachment: 0.5625,
   },
   "minecraft:splash_potion": {
     width: 0.25,
@@ -959,7 +989,7 @@ export const MINECRAFT_26_2_ENTITY_DIMENSIONS = Object.freeze({
     }>
   >
 >;
-export const MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT: readonly [
+export const MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT: readonly [
   number,
   number,
   number,

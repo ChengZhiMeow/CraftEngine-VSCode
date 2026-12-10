@@ -244,3 +244,185 @@ export function bakedFaceUvs(
     values[(index + turns) % 4]!.map((value) => value / 16),
   );
 }
+
+// 模型 elements 的元素级规则, 与 Minecraft 26.4 client/resources/model/cuboid 一致
+
+/** 面的 texture 可以是 "#引用" 字符串, 也可以是 {sprite, force_translucent} 对象 (26.x Material) */
+export function isFaceTexture(value: unknown): boolean {
+  return (
+    typeof value === "string" ||
+    (isRecord(value) && typeof value.sprite === "string")
+  );
+}
+
+/** FaceBakery.defaultFaceUV: 面没有写 uv 时的默认取值 */
+export function vanillaDefaultUv(
+  direction: string,
+  from: readonly number[],
+  to: readonly number[],
+): number[] {
+  const [fromX = 0, fromY = 0, fromZ = 0] = from;
+  const [toX = 16, toY = 16, toZ = 16] = to;
+  switch (direction) {
+    case "down":
+      return [fromX, 16 - toZ, toX, 16 - fromZ];
+    case "up":
+      return [fromX, fromZ, toX, toZ];
+    case "south":
+      return [fromX, 16 - toY, toX, 16 - fromY];
+    case "west":
+      return [fromZ, 16 - toY, toZ, 16 - fromY];
+    case "east":
+      return [16 - toZ, 16 - toY, 16 - fromZ, 16 - fromY];
+    default:
+      return [16 - toX, 16 - toY, 16 - fromX, 16 - fromY];
+  }
+}
+
+type Vector3Tuple = readonly [number, number, number];
+
+function rotateAroundX([x, y, z]: Vector3Tuple, angle: number): Vector3Tuple {
+  const sine = Math.sin(angle);
+  const cosine = Math.cos(angle);
+  return [x, y * cosine - z * sine, y * sine + z * cosine];
+}
+
+function rotateAroundY([x, y, z]: Vector3Tuple, angle: number): Vector3Tuple {
+  const sine = Math.sin(angle);
+  const cosine = Math.cos(angle);
+  return [x * cosine + z * sine, y, -x * sine + z * cosine];
+}
+
+function rotateAroundZ([x, y, z]: Vector3Tuple, angle: number): Vector3Tuple {
+  const sine = Math.sin(angle);
+  const cosine = Math.cos(angle);
+  return [x * cosine - y * sine, x * sine + y * cosine, z];
+}
+
+export interface ElementRotation {
+  /** 旋转中心, 模型像素坐标 */
+  readonly origin: Vector3Tuple;
+  /** 弧度, 按 Z·Y·X 组合 (先绕 X, 再 Y, 最后 Z), 对应 three.js 的 Euler 顺序 "ZYX" */
+  readonly angles: Vector3Tuple;
+  /** rescale 的逐轴缩放, 在旋转之前作用 */
+  readonly scale: Vector3Tuple;
+}
+
+/** 按 ZYX 欧拉角旋转向量 (JOML rotationZYX) */
+export function rotateElementVector(
+  vector: Vector3Tuple,
+  angles: Vector3Tuple,
+): Vector3Tuple {
+  return rotateAroundZ(
+    rotateAroundY(rotateAroundX(vector, angles[0]), angles[1]),
+    angles[2],
+  );
+}
+
+/** rotateElementVector 的逆变换 */
+export function inverseRotateElementVector(
+  vector: Vector3Tuple,
+  angles: Vector3Tuple,
+): Vector3Tuple {
+  return rotateAroundX(
+    rotateAroundY(rotateAroundZ(vector, -angles[2]), -angles[1]),
+    -angles[0],
+  );
+}
+
+/**
+ * CuboidModelElement.getRotation / CuboidRotation:
+ * 旧写法 {origin, axis, angle, rescale} (axis 不区分大小写), 26.x 新增欧拉写法 {origin, x, y, z, rescale}。
+ * rescale 的逐轴系数是 1 / max(|R·单位轴| 的分量)
+ */
+export function elementRotation(value: unknown): ElementRotation | undefined {
+  if (!isRecord(value)) return undefined;
+  const origin: Vector3Tuple = isUnknownArray(value.origin)
+    ? [
+        Number(value.origin[0]) || 0,
+        Number(value.origin[1]) || 0,
+        Number(value.origin[2]) || 0,
+      ]
+    : [8, 8, 8];
+  const radians = (degrees: unknown): number =>
+    ((Number(degrees) || 0) * Math.PI) / 180;
+  let angles: Vector3Tuple;
+  if (value.axis !== undefined || value.angle !== undefined) {
+    const axis = typeof value.axis === "string" ? value.axis.toLowerCase() : "";
+    const angle = radians(value.angle);
+    angles =
+      axis === "x"
+        ? [angle, 0, 0]
+        : axis === "y"
+          ? [0, angle, 0]
+          : axis === "z"
+            ? [0, 0, angle]
+            : [0, 0, 0];
+  } else angles = [radians(value.x), radians(value.y), radians(value.z)];
+  if (angles.every((angle) => angle === 0)) return undefined;
+  let scale: Vector3Tuple = [1, 1, 1];
+  if (value.rescale === true) {
+    const factor = (unit: Vector3Tuple): number => {
+      const largest = Math.max(
+        ...rotateElementVector(unit, angles).map(Math.abs),
+      );
+      return largest > 1e-6 ? 1 / largest : 1;
+    };
+    scale = [factor([1, 0, 0]), factor([0, 1, 0]), factor([0, 0, 1])];
+  }
+  return { origin, angles, scale };
+}
+
+const SHADE_DIRECTION_NORMALS: Readonly<Record<string, Vector3Tuple>> = {
+  down: [0, -1, 0],
+  up: [0, 1, 0],
+  north: [0, 0, -1],
+  south: [0, 0, 1],
+  west: [-1, 0, 0],
+  east: [1, 0, 0],
+};
+
+/**
+ * 26.3 起元素不再读 shade, 改为 shade_direction_override: 按指定方向计算明暗 (不随元素旋转)。
+ * 返回元素局部坐标里的法线, 外层套上元素旋转后正好朝向指定方向
+ */
+export function shadeOverrideNormal(
+  element: Readonly<Record<string, unknown>>,
+  rotation: ElementRotation | undefined,
+): Vector3Tuple | undefined {
+  const direction = element.shade_direction_override;
+  if (typeof direction !== "string") return undefined;
+  const normal = SHADE_DIRECTION_NORMALS[direction];
+  if (normal === undefined) return undefined;
+  return rotation === undefined
+    ? normal
+    : inverseRotateElementVector(normal, rotation.angles);
+}
+
+/** ItemModelGenerator: 只认 layer0..layer4, 按数字顺序, 遇到第一个缺失的层就停止; 层号即 tintindex */
+export function generatedLayerKeys(
+  textures: Readonly<Record<string, unknown>> | undefined,
+): string[] {
+  const keys: string[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    const key = `layer${index}`;
+    if (textures?.[key] === undefined) break;
+    keys.push(key);
+  }
+  return keys;
+}
+
+/** 色调源 default 的取值: ARGB 整数或 [r, g, b] (0..1 小数; 写成 0..255 也兼容) */
+export function tintDefaultColor(
+  tint: Readonly<Record<string, unknown>>,
+): number | undefined {
+  const value = tint.default;
+  if (typeof value === "number") return value & 0xffffff;
+  if (isUnknownArray(value) && value.length >= 3) {
+    const scale = value.some((entry) => Number(entry) > 1) ? 1 : 255;
+    const channel = (index: number): number =>
+      Math.max(0, Math.min(255, Math.round(Number(value[index]) * scale))) || 0;
+    return (channel(0) << 16) | (channel(1) << 8) | channel(2);
+  }
+  return undefined;
+}

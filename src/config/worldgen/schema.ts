@@ -257,14 +257,12 @@ function nestedPath(
 }
 
 // CE 只注入 craftengine:simple_block, 其余 configured_feature 的 type 都走
-// Minecraft 的 worldgen/feature 注册表, 所以这里列全该注册表的类型。
-// 依据: server-26.2 反编译源码 net/minecraft/world/level/levelgen/feature/Feature.java
-// 的 register(...) 调用, 与 resources/minecraft-26.2.json 里的
-// minecraft:worldgen/feature 注册表 (63 项) 完全一致。
+// Minecraft 的 feature 类型注册表 (26.4 里名为 minecraft:worldgen/feature_type,
+// minecraft:worldgen/feature 则是数据驱动的 configured feature 本身)。
+// 依据: client-26.4 数据生成报告 registries.json 里的
+// minecraft:worldgen/feature_type 注册表 (59 项), 与 resources/minecraft-26.4.json 一致。
 const VANILLA_CONFIGURED_FEATURE_TYPES = [
   "minecraft:bamboo",
-  "minecraft:basalt_columns",
-  "minecraft:basalt_pillar",
   "minecraft:block_blob",
   "minecraft:block_column",
   "minecraft:block_pile",
@@ -272,64 +270,77 @@ const VANILLA_CONFIGURED_FEATURE_TYPES = [
   "minecraft:bonus_chest",
   "minecraft:chorus_plant",
   "minecraft:coral_claw",
-  "minecraft:coral_mushroom",
   "minecraft:coral_tree",
+  "minecraft:crevasse",
   "minecraft:delta_feature",
-  "minecraft:desert_well",
   "minecraft:disk",
   "minecraft:end_gateway",
   "minecraft:end_island",
   "minecraft:end_platform",
+  "minecraft:end_podium",
   "minecraft:end_spike",
   "minecraft:fallen_tree",
   "minecraft:fill_layer",
   "minecraft:fossil",
   "minecraft:freeze_top_layer",
   "minecraft:geode",
-  "minecraft:glowstone_blob",
   "minecraft:huge_brown_mushroom",
   "minecraft:huge_fungus",
   "minecraft:huge_red_mushroom",
   "minecraft:iceberg",
-  "minecraft:kelp",
   "minecraft:lake",
-  "minecraft:large_dripstone",
+  "minecraft:large_speleothem",
   "minecraft:monster_room",
   "minecraft:multiface_growth",
-  "minecraft:nether_forest_vegetation",
   "minecraft:netherrack_replace_blobs",
   "minecraft:no_op",
   "minecraft:ore",
+  "minecraft:overlay",
+  "minecraft:projected_random_patchy_square",
   "minecraft:random_boolean_selector",
+  "minecraft:random_neighbor_spread",
   "minecraft:random_selector",
   "minecraft:replace_single_block",
   "minecraft:root_system",
   "minecraft:scattered_ore",
   "minecraft:sculk_patch",
-  "minecraft:sea_pickle",
-  "minecraft:seagrass",
   "minecraft:sequence",
   "minecraft:simple_block",
   "minecraft:simple_random_selector",
+  "minecraft:single_block_pillar",
   "minecraft:speleothem",
   "minecraft:speleothem_cluster",
   "minecraft:spike",
   "minecraft:spring_feature",
+  "minecraft:stepped_column_cluster",
   "minecraft:template",
   "minecraft:tree",
-  "minecraft:twisting_vines",
   "minecraft:underwater_magma",
   "minecraft:vegetation_patch",
   "minecraft:vines",
   "minecraft:void_start_platform",
   "minecraft:waterlogged_vegetation_patch",
-  "minecraft:weeping_vines",
   "minecraft:weighted_random_selector",
 ] as const;
 
-// 26.2 注册表里已经没有 random_patch (CE 只在 subpacks/fallback 里用),
-// 但旧配置和旧版本仍会写, 保留以免让校验变严。
-const LEGACY_CONFIGURED_FEATURE_TYPES = ["minecraft:random_patch"] as const;
+// 26.2 注册表里有、26.4 注册表里已没有的类型: CraftEngine 26.11 正式支持到
+// Minecraft 26.3, 这些类型在老服务端上仍然有效, 保留以免让校验变严。
+// random_patch 在 26.2 就已移除 (CE 只在 subpacks/fallback 里用)。
+const LEGACY_CONFIGURED_FEATURE_TYPES = [
+  "minecraft:basalt_columns",
+  "minecraft:basalt_pillar",
+  "minecraft:coral_mushroom",
+  "minecraft:desert_well",
+  "minecraft:glowstone_blob",
+  "minecraft:kelp",
+  "minecraft:large_dripstone",
+  "minecraft:nether_forest_vegetation",
+  "minecraft:sea_pickle",
+  "minecraft:seagrass",
+  "minecraft:twisting_vines",
+  "minecraft:weeping_vines",
+  "minecraft:random_patch",
+] as const;
 
 export const CONFIGURED_FEATURE_TYPES = [
   "craftengine:simple_block",
@@ -358,6 +369,16 @@ export const BLOCK_STATE_PROVIDER_TYPES = [
   "minecraft:weighted_state_provider",
   "minecraft:rule_based_state_provider",
   "minecraft:rule_based",
+  // 新版 Minecraft 的 minecraft:worldgen/block_state_provider_type 注册表全部使用短名
+  // (26.3 起 CE 官方子包已写 minecraft:weighted; 以下按 26.4 BlockStateProviderTypes.bootstrap 列全)
+  "minecraft:weighted",
+  "minecraft:rotated",
+  "minecraft:randomized_int",
+  "minecraft:copy_properties",
+  "minecraft:random_block",
+  "minecraft:noise",
+  "minecraft:dual_noise",
+  "minecraft:noise_threshold",
 ] as const;
 
 export const BLOCK_STATE_PROVIDER_TYPE_DETAILS: Readonly<
@@ -379,6 +400,14 @@ export const BLOCK_STATE_PROVIDER_TYPE_DETAILS: Readonly<
   "minecraft:rule_based_state_provider":
     Messages.src.config.worldgen.schema.text0018,
   "minecraft:rule_based": Messages.src.config.worldgen.schema.text0018,
+  "minecraft:weighted": Messages.src.config.worldgen.schema.text0017,
+  "minecraft:rotated": "按 axis 属性随机旋转来源方块状态 (新版: state 是方块状态提供器)",
+  "minecraft:randomized_int": "随机设置来源方块状态的整数属性",
+  "minecraft:copy_properties": "从来源提供器复制方块状态属性",
+  "minecraft:random_block": "从方块列表或标签中随机选择方块",
+  "minecraft:noise": "按噪声在多个方块状态之间选择",
+  "minecraft:dual_noise": "按双层噪声在多个方块状态之间选择",
+  "minecraft:noise_threshold": "按噪声阈值在高低两组方块状态之间选择",
 };
 
 export const BLOCK_PREDICATE_TYPES = [
@@ -431,6 +460,12 @@ export const PLACEMENT_MODIFIER_TYPES = [
   "minecraft:random_offset",
   "minecraft:heightmap",
   "minecraft:block_predicate_filter",
+  // 26.3 起 random_offset 改名为 offset (CE 26_3 子包已使用); cuboid / random_chance /
+  // randomly_selected 按 Minecraft 26.4 PlacementModifierTypes.bootstrap 补充
+  "minecraft:offset",
+  "minecraft:cuboid",
+  "minecraft:random_chance",
+  "minecraft:randomly_selected",
 ] as const;
 
 export const PLACEMENT_MODIFIER_TYPE_DETAILS: Readonly<
@@ -446,6 +481,10 @@ export const PLACEMENT_MODIFIER_TYPE_DETAILS: Readonly<
   "minecraft:heightmap": Messages.src.config.worldgen.schema.text0038,
   "minecraft:block_predicate_filter":
     Messages.src.config.worldgen.schema.text0039,
+  "minecraft:offset": "按 x / y / z 整数提供器偏移位置 (26.3 起取代 random_offset)",
+  "minecraft:cuboid": "把位置扩展为一个立方体范围内的所有位置",
+  "minecraft:random_chance": "按 0 到 1 的概率保留位置",
+  "minecraft:randomly_selected": "从多组放置修饰器中随机选一组执行",
 };
 
 export const DIRECTIONS = [
@@ -471,7 +510,7 @@ const CONFIGURED_TYPE_FIELD = field(
   {
     required: true,
     valueProvider: "registry",
-    registry: "minecraft:worldgen/feature",
+    registry: "minecraft:worldgen/feature_type",
     values: CONFIGURED_FEATURE_TYPES,
     valueDetails: CONFIGURED_FEATURE_TYPE_DETAILS,
     snippet: `type: \${1|${CONFIGURED_FEATURE_TYPES.join(",")}|}`,
@@ -496,7 +535,7 @@ const PREDICATE_TYPE_FIELD = field(
   {
     required: true,
     valueProvider: "registry",
-    registry: "minecraft:worldgen/block_predicate_type",
+    registry: "minecraft:block_predicate_type",
     values: BLOCK_PREDICATE_TYPES,
     valueDetails: BLOCK_PREDICATE_TYPE_DETAILS,
   },
@@ -584,7 +623,8 @@ export const PLACED_FEATURE_ROOT_FIELDS: readonly SchemaField[] = [
   field("feature", Messages.src.config.worldgen.schema.text0054, {
     required: true,
     valueProvider: "configured-feature-id",
-    registry: "minecraft:worldgen/configured_feature",
+    // 26.3 起 configured feature 注册表改名为 minecraft:worldgen/feature
+    registry: "minecraft:worldgen/feature",
   }),
   list("placement", Messages.src.config.worldgen.schema.text0055, true, {
     minItems: 1,
@@ -672,7 +712,8 @@ export const INLINE_PLACED_FEATURE_FIELDS: readonly SchemaField[] = [
   field("feature", Messages.src.config.worldgen.schema.text0081, {
     required: true,
     valueProvider: "configured-feature-id",
-    registry: "minecraft:worldgen/configured_feature",
+    // 26.3 起 configured feature 注册表改名为 minecraft:worldgen/feature
+    registry: "minecraft:worldgen/feature",
   }),
   list("placement", Messages.src.config.worldgen.schema.text0082, true),
 ];
@@ -699,10 +740,24 @@ const MINECRAFT_SIMPLE_STATE_PROVIDER_FIELDS: readonly SchemaField[] = [
   mapping("state", Messages.src.config.worldgen.schema.text0100, true),
 ];
 
-  // 这里只确认 rules 可以使用, 不要添加没有确认过的备用字段
+// Minecraft 26.4 RuleBasedStateProvider.CODEC: fallback 是 optionalFieldOf,
+// rules 是必填列表
 const MINECRAFT_RULE_BASED_STATE_PROVIDER_FIELDS: readonly SchemaField[] = [
+  mapping("fallback", "所有规则都不匹配时使用的方块状态提供器"),
   list("rules", Messages.src.config.worldgen.schema.text0102, true),
 ];
+
+// 以下字段表来自 Minecraft 26.4 反编译源码 levelgen/feature/stateproviders/*.java
+const MINECRAFT_WEIGHTED_STATE_PROVIDER_FIELDS: readonly SchemaField[] = [
+  list("entries", Messages.src.config.worldgen.schema.text0101, true, {
+    minItems: 1,
+  }),
+];
+const MINECRAFT_SOURCE_PROVIDER_FIELD = mapping(
+  "source",
+  "来源方块状态提供器",
+  true,
+);
 
 const PROVIDER_FIELDS = new Map<string, readonly SchemaField[]>([
   [
@@ -768,6 +823,40 @@ const PROVIDER_FIELDS = new Map<string, readonly SchemaField[]>([
     MINECRAFT_RULE_BASED_STATE_PROVIDER_FIELDS,
   ],
   ["minecraft:rule_based", MINECRAFT_RULE_BASED_STATE_PROVIDER_FIELDS],
+  ["minecraft:weighted", MINECRAFT_WEIGHTED_STATE_PROVIDER_FIELDS],
+  [
+    "minecraft:rotated",
+    [
+      mapping("state", "被旋转的方块状态提供器", true),
+      field("direction", "可选: 固定朝向, 省略时随机", {
+        values: DIRECTIONS,
+      }),
+    ],
+  ],
+  [
+    "minecraft:randomized_int",
+    [
+      MINECRAFT_SOURCE_PROVIDER_FIELD,
+      field("property", Messages.src.config.worldgen.schema.text0098, {
+        required: true,
+      }),
+      field("values", Messages.src.config.worldgen.schema.text0099, {
+        required: true,
+        snippet: "values: ${0}",
+        worldgenConstraint: INT_PROVIDER_VALUE_CONSTRAINT,
+      }),
+    ],
+  ],
+  ["minecraft:copy_properties", [MINECRAFT_SOURCE_PROVIDER_FIELD]],
+  [
+    "minecraft:random_block",
+    [
+      field("blocks", "方块 ID、方块列表或 #方块标签", {
+        required: true,
+        valueProvider: "block-id",
+      }),
+    ],
+  ],
 ]);
 
 export const WEIGHTED_STATE_ENTRY_FIELDS: readonly SchemaField[] = [
@@ -975,13 +1064,54 @@ const PLACEMENT_FIELDS = new Map<string, readonly SchemaField[]>([
     "minecraft:block_predicate_filter",
     [mapping("predicate", Messages.src.config.worldgen.schema.text0143, true)],
   ],
+  // 以下字段来自 Minecraft 26.4 反编译源码 levelgen/placement/*.java 与
+  // levelgen/feature/CuboidPlacement.java
+  [
+    "minecraft:offset",
+    ["x", "y", "z"].map((axis) =>
+      field(axis, `${axis} 方向偏移, 整数或整数提供器, 范围 -16 到 16`, {
+        required: true,
+        valueProvider: "number",
+        worldgenConstraint: INT_PROVIDER_VALUE_CONSTRAINT,
+      }),
+    ),
+  ],
+  [
+    "minecraft:cuboid",
+    [
+      field("xz_size", "水平边长, 整数或整数提供器, 范围 1 到 16", {
+        required: true,
+        valueProvider: "number",
+        worldgenConstraint: INT_PROVIDER_VALUE_CONSTRAINT,
+      }),
+      field("y_size", "竖直边长, 整数或整数提供器, 范围 1 到 16", {
+        required: true,
+        valueProvider: "number",
+        worldgenConstraint: INT_PROVIDER_VALUE_CONSTRAINT,
+      }),
+      bool("include_edges", "是否包含立方体边缘, 默认 true"),
+      bool("include_interior", "是否包含立方体内部, 默认 true"),
+    ],
+  ],
+  [
+    "minecraft:random_chance",
+    [number("chance", "保留概率, 0 到 1 的小数", true)],
+  ],
+  [
+    "minecraft:randomly_selected",
+    [
+      list("placements", "非空列表, 每项是一组放置修饰器列表", true, {
+        minItems: 1,
+      }),
+    ],
+  ],
 ]);
 
 export const RULE_TEST_FIELDS: readonly SchemaField[] = [
   field("predicate_type", Messages.src.config.worldgen.schema.text0144, {
     required: true,
     valueProvider: "registry",
-    registry: "minecraft:worldgen/rule_test",
+    registry: "minecraft:rule_test_type",
     values: ["minecraft:tag_match"],
     valueDetails: {
       "minecraft:tag_match": Messages.src.config.worldgen.schema.text0145,
@@ -1117,7 +1247,7 @@ const HEIGHT_PROVIDER_TYPE_FIELD = field(
       "minecraft:uniform": Messages.src.config.worldgen.schema.text0175,
     },
     valueProvider: "registry",
-    registry: "minecraft:worldgen/height_provider_type",
+    registry: "minecraft:height_provider_type",
   },
 );
 
@@ -1156,6 +1286,15 @@ export function configuredFeatureConfigSchema(
       ? Messages.src.config.worldgen.schema.text0177
       : Messages.src.config.worldgen.schema.text0178,
   );
+}
+
+const BLOCK_STATE_PROVIDER_TYPE_LOOKUP: ReadonlySet<string> = new Set(
+  BLOCK_STATE_PROVIDER_TYPES,
+);
+
+function isBlockStateProviderType(type: string | undefined): boolean {
+  const selected = resourceType(type);
+  return selected !== undefined && BLOCK_STATE_PROVIDER_TYPE_LOOKUP.has(selected);
 }
 
 export function blockStateProviderSchema(
@@ -1257,6 +1396,10 @@ function configuredNestedSchema(
     return configuredFeatureConfigSchema(context.featureType);
   if (tail === "Properties" || tail === "properties")
     return blockStatePropertiesSchema(context);
+  // 新版 (26.4 源码确认) 的 minecraft:rotated 把 state 改成了嵌套的方块状态提供器:
+  // 写了提供器 type 的 state 按提供器补全, 否则仍按 {Name, Properties} 方块状态处理
+  if (tail === "state" && isBlockStateProviderType(context.siblingValues.get("type")))
+    return blockStateProviderSchema(context.siblingValues.get("type"));
   if (tail === "state")
     return node(
       BLOCK_STATE_FIELDS,
@@ -1304,6 +1447,7 @@ function configuredNestedSchema(
           Messages.src.config.worldgen.schema.text0107,
         );
       case "minecraft:weighted_state_provider":
+      case "minecraft:weighted":
         return node(
           WEIGHTED_STATE_ENTRY_FIELDS,
           "minecraft-runtime-codec",
@@ -1382,9 +1526,22 @@ function configuredNestedSchema(
       "below_trunk_provider",
       "source",
       "then",
+      "fallback",
     ].includes(tail)
-  )
+  ) {
+    // 新版 BlockStateProvider.CODEC 是 xor(BlockState, 带 type 的提供器):
+    // 没写 type 但写了 id / Name 时就是直接给出的方块状态
+    if (
+      !context.siblingValues.has("type") &&
+      (context.siblingValues.has("id") || context.siblingValues.has("Name"))
+    )
+      return node(
+        BLOCK_STATE_FIELDS,
+        "minecraft-runtime-codec",
+        Messages.src.config.worldgen.schema.text0188,
+      );
     return blockStateProviderSchema(context.siblingValues.get("type"));
+  }
 
   if (
     tail !== undefined &&
@@ -1395,7 +1552,10 @@ function configuredNestedSchema(
   if (tail !== undefined && ["values", "count"].includes(tail))
     return intProviderSchema(context.siblingValues.get("type"));
   if (
-    (tail === "xz_spread" || tail === "y_spread") &&
+    tail !== undefined &&
+    ["xz_spread", "y_spread", "xz_size", "y_size", "x", "y", "z"].includes(
+      tail,
+    ) &&
     nested.includes("placement")
   ) {
     return intProviderSchema(context.siblingValues.get("type"));
@@ -1421,7 +1581,7 @@ function configuredNestedSchema(
       : intProviderSchema(context.siblingValues.get("type"));
   }
 
-  if (tail === "placement")
+  if (tail === "placement" || tail === "placements")
     return placementModifierSchema(context.siblingValues.get("type"));
   if (tail === "height" && nested.includes("placement"))
     return context.siblingValues.has("absolute")
@@ -1476,7 +1636,7 @@ function placedNestedSchema(
     return configuredNestedSchema(context, nested.slice(inlineConfigured + 1));
   }
 
-  if (tail === "placement")
+  if (tail === "placement" || tail === "placements")
     return placementModifierSchema(context.siblingValues.get("type"));
   if (tail === "height" && previous === "placement")
     return context.siblingValues.has("absolute")
@@ -1512,7 +1672,14 @@ function placedNestedSchema(
     );
   if (tail === "Properties" || tail === "properties")
     return blockStatePropertiesSchema(context);
-  if (tail === "count" || tail === "xz_spread" || tail === "y_spread")
+  if (
+    tail === "count" ||
+    tail === "xz_spread" ||
+    tail === "y_spread" ||
+    tail === "xz_size" ||
+    tail === "y_size" ||
+    (previous === "placement" && (tail === "x" || tail === "y" || tail === "z"))
+  )
     return intProviderSchema(context.siblingValues.get("type"));
   if (tail === "distribution")
     return node(
@@ -1576,7 +1743,8 @@ export function worldgenListItemField(
   path: readonly string[],
 ): SchemaField | undefined {
   const tail = nestedPath(path, kind).at(-1);
-  if (tail === "placement") return PLACEMENT_TYPE_FIELD;
+  if (tail === "placement" || tail === "placements")
+    return PLACEMENT_TYPE_FIELD;
   if (tail === "biome" || tail === "biomes") return FILTER_BIOME_FIELD;
   if (tail === "world" || tail === "worlds") return FILTER_WORLD_FIELD;
   if (tail === "dimension" || tail === "dimensions")

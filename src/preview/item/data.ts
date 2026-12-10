@@ -703,7 +703,8 @@ export class ItemPreviewDataBuilder {
       if (!filePath) {
         const derived = await derivePalettedTexture(
           textureId,
-          ["minecraft:items", "minecraft:armor_trims"],
+          // 物品模型可引用 items 与 blocks 图集; armor_trims 图集在 26.3 移除, 保留给旧版资源包
+          ["minecraft:items", "minecraft:blocks", "minecraft:armor_trims"],
           readPalettedAsset,
         );
         if (derived) {

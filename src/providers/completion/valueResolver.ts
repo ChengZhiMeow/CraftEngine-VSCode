@@ -43,6 +43,11 @@ export function addSchemaValues(
             ),
           );
         }
+        // CE 26.11 物品 alias 在配方、战利品等处都能当作物品 ID 使用 (真实 ID 优先)
+        for (const item of workspaceIndex.forDocument(document)?.items(true) ??
+          [])
+          for (const alias of item.aliases ?? [])
+            if (!values.has(alias)) values.set(alias, `物品别名 → ${item.id}`);
         for (const item of vanilla?.items ?? [])
           values.set(
             item.id,
@@ -156,6 +161,13 @@ export function addSchemaValues(
                 : Messages.src.providers.completion.valueResolver.text0042,
             ),
           );
+          // CE 26.11 家具 alias 也能当作家具 ID 使用
+          if (provider === "furniture-id" && "aliases" in value)
+            for (const alias of (value as { aliases?: readonly string[] })
+              .aliases ?? []) {
+              if (!values.has(alias))
+                values.set(alias, `家具别名 → ${value.id}`);
+            }
         }
         if (
           provider !== "block-id" ||

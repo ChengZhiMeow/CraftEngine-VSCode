@@ -2,6 +2,10 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import type * as vscode from "vscode";
 
+import {
+  MINECRAFT_BASELINE_VERSION,
+  MINECRAFT_CATALOG_FILE,
+} from "../baseline.js";
 import { MinecraftCatalog } from "../catalog.js";
 import {
   type MinecraftDownloadProgress,
@@ -13,11 +17,14 @@ async function main(): Promise<void> {
   const outputPath = path.resolve(
     workspace,
     process.argv[2] ??
-      path.join("target", "craftengine-minecraft-26.2-offline-assets.zip"),
+      path.join(
+        "target",
+        `craftengine-minecraft-${MINECRAFT_BASELINE_VERSION}-offline-assets.zip`,
+      ),
   );
   const storagePath = path.join(workspace, "target", "offline-assets-cache");
   const catalog = await MinecraftCatalog.load(
-    path.join(workspace, "resources", "minecraft-26.2.json"),
+    path.join(workspace, "resources", MINECRAFT_CATALOG_FILE),
   );
   const soundFiles = [...catalog.sounds.files.values()];
   const assets = new VanillaAssetStore(

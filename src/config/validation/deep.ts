@@ -500,15 +500,30 @@ function deepOpenMapping(
       (type) =>
         localCraftEngineType(type, FURNITURE_BEHAVIOR_TYPES) !== undefined,
     );
+    const behaviorType =
+      behavior === undefined
+        ? undefined
+        : localCraftEngineType(behavior, FURNITURE_BEHAVIOR_TYPES);
+    // 这两种行为的 variants 是 家具变体名 -> 列表, 变体名不是固定字段
     if (
-      behavior &&
-      localCraftEngineType(behavior, FURNITURE_BEHAVIOR_TYPES) ===
-        "glowing_furniture" &&
+      (behaviorType === "glowing_furniture" ||
+        behaviorType === "simple_particle_furniture") &&
       compact.includes("variants")
     )
       return true;
   }
   return false;
+}
+
+// settings.<键> 或 state(s).variants.<选择器>.settings.<键>
+function blockSettingPath(compact: readonly string[]): boolean {
+  if (compact.length === 2) return compact[0] === "settings";
+  return (
+    compact.length === 5 &&
+    (compact[0] === "state" || compact[0] === "states") &&
+    compact[1] === "variants" &&
+    compact[3] === "settings"
+  );
 }
 
 function deepConstraint(
@@ -552,6 +567,25 @@ function deepConstraint(
   ) {
     return { replaceBuiltIn: true };
   }
+  // settings 下的字段会被包装成动态字段 (semantic 不再是原名), 这里按路径末段识别.
+  // sounds 可以是映射或原版 SoundType 名称, particle 可以是物品 ID 或映射 (CE 26.11);
+  // 取值由方块解析器统一校验 (同时覆盖物品内联方块), 这里只关闭内置的枚举/类型检查
+  if (
+    candidate.kind === "block" &&
+    blockSettingPath(compact) &&
+    ((compact.at(-1) === "sounds" && context.field.values) ||
+      (compact.at(-1) === "particle" &&
+        context.field.valueProvider === "item-id"))
+  )
+    return { replaceBuiltIn: true };
+  // 渲染器 offset.type 不区分大小写, 由方块解析器统一报告
+  if (
+    candidate.kind === "block" &&
+    semantic === "type" &&
+    compact.at(-2) === "offset" &&
+    ["entity_renderer", "entity_render"].includes(compact.at(-3) ?? "")
+  )
+    return { replaceBuiltIn: true };
   if (context.field.valueProvider === "particle") {
     if (
       typeof context.value !== "string" ||

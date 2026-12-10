@@ -19,7 +19,7 @@ const extensionOptions = {
 const webviewOptions = {
   alias: {
     "@craftengine/host/entity-dimensions":
-      "./src/generated/minecraft26_2EntityDimensions.ts",
+      "./src/generated/minecraft26_4EntityDimensions.ts",
     "@craftengine/host/texture-animation":
       "./src/minecraft/texture/animation.ts",
   },

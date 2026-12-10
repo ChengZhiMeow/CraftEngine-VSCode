@@ -1,5 +1,5 @@
 declare module "@craftengine/host/entity-dimensions" {
-  export const MINECRAFT_26_2_ENTITY_DIMENSIONS: Readonly<
+  export const MINECRAFT_26_4_ENTITY_DIMENSIONS: Readonly<
     Record<
       string,
       Readonly<{

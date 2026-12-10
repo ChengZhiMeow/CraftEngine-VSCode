@@ -5,9 +5,15 @@ import {
   bakedFaceVertices,
   displayTransformFor,
   displayTransformValues,
+  elementRotation,
+  generatedLayerKeys,
+  isFaceTexture,
+  tintDefaultColor,
   mergeLegacyModel,
   namespaced,
   resolveTextureReference,
+  shadeOverrideNormal,
+  vanillaDefaultUv,
   type MergedLegacyModel,
 } from "../item/model-core.js";
 import {
@@ -300,24 +306,13 @@ function tintValue(
     if (isRecord(dyed) && typeof dyed.rgb === "number")
       return dyed.rgb & 0xffffff;
   }
+  // dye / firework / potion / team / custom_model_data: 预览拿不到对应数据时用色调源自己的 default
+  const fallback = tintDefaultColor(tint);
+  if (fallback !== undefined) return fallback;
   if (type === "firework") return 0xb030d0;
   if (type === "potion") return 0x385dc6;
   if (type === "grass") return 0x7cbd6b;
   return 0xffffff;
-}
-
-function defaultUv(
-  direction: string,
-  from: readonly number[],
-  to: readonly number[],
-): readonly number[] {
-  const [fromX = 0, fromY = 0, fromZ = 0] = from;
-  const [toX = 0, toY = 0, toZ = 0] = to;
-  if (direction === "up" || direction === "down")
-    return [fromX, fromZ, toX, toZ];
-  if (direction === "east" || direction === "west")
-    return [fromZ, 16 - toY, toZ, 16 - fromY];
-  return [fromX, 16 - toY, toX, 16 - fromY];
 }
 
 async function elementGroup(
@@ -331,10 +326,12 @@ async function elementGroup(
     ? element.from.map(Number)
     : [0, 0, 0];
   const to = isUnknownArray(element.to) ? element.to.map(Number) : [16, 16, 16];
+  const rotation = elementRotation(element.rotation);
+  const shadeNormal = shadeOverrideNormal(element, rotation);
   for (const [direction, face] of Object.entries(
     isRecord(element.faces) ? element.faces : {},
   )) {
-    if (!isRecord(face) || typeof face.texture !== "string") continue;
+    if (!isRecord(face) || !isFaceTexture(face.texture)) continue;
     const textureId = resolveTextureReference(model, face.texture);
     const texture = await textureFor(payload, textureId || "__missing__");
     const geometry = new THREE.BufferGeometry();
@@ -349,7 +346,7 @@ async function elementGroup(
     const uv = bakedFaceUvs(
       isUnknownArray(face.uv)
         ? face.uv.map(Number)
-        : defaultUv(direction, from, to),
+        : vanillaDefaultUv(direction, from, to),
       face.rotation,
     );
     geometry.setAttribute(
@@ -359,6 +356,15 @@ async function elementGroup(
     geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv.flat(), 2));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
     geometry.computeVertexNormals();
+    // 26.3+ shade_direction_override: 按指定方向的法线计算明暗 (旧版 shade: false 仍按不受光处理)
+    if (shadeNormal)
+      geometry.setAttribute(
+        "normal",
+        new THREE.Float32BufferAttribute(
+          [shadeNormal, shadeNormal, shadeNormal, shadeNormal].flat(),
+          3,
+        ),
+      );
     const MaterialType =
       element.shade === false
         ? THREE.MeshBasicMaterial
@@ -376,24 +382,16 @@ async function elementGroup(
       ),
     );
   }
-  if (!isRecord(element.rotation)) return group;
-  const rotation = element.rotation;
-  const origin = isUnknownArray(rotation.origin)
-    ? rotation.origin.map((value) => (Number(value) - 8) / 16)
-    : [0, 0, 0];
+  if (!rotation) return group;
+  const [originX, originY, originZ] = rotation.origin.map(
+    (value) => (value - 8) / 16,
+  ) as [number, number, number];
   const pivot = new THREE.Group();
-  pivot.position.set(...origin);
-  group.position.set(...origin.map((value) => -value));
-  const angle = THREE.MathUtils.degToRad(Number(rotation.angle) || 0);
-  if (rotation.axis === "x") pivot.rotation.x = angle;
-  if (rotation.axis === "y") pivot.rotation.y = angle;
-  if (rotation.axis === "z") pivot.rotation.z = angle;
-  if (rotation.rescale === true && Math.abs(Math.cos(angle)) > 1e-6) {
-    const factor = 1 / Math.abs(Math.cos(angle));
-    if (rotation.axis === "x") pivot.scale.set(1, factor, factor);
-    if (rotation.axis === "y") pivot.scale.set(factor, 1, factor);
-    if (rotation.axis === "z") pivot.scale.set(factor, factor, 1);
-  }
+  pivot.position.set(originX, originY, originZ);
+  group.position.set(-originX, -originY, -originZ);
+  pivot.rotation.order = "ZYX";
+  pivot.rotation.set(...rotation.angles);
+  pivot.scale.set(...rotation.scale);
   pivot.add(group);
   return pivot;
 }
@@ -468,9 +466,7 @@ async function generatedGroup(
   tints: readonly unknown[],
 ): Promise<ThreeObject> {
   const group = new THREE.Group();
-  const layers = Object.keys(model.textures || {})
-    .filter((key) => /^layer\d+$/u.test(key))
-    .sort();
+  const layers = generatedLayerKeys(model.textures);
   for (const [index, layer] of layers.entries()) {
     const textureId = resolveTextureReference(model, `#${layer}`);
     const texture = await textureFor(payload, textureId || "__missing__");

@@ -392,6 +392,8 @@ export function firstMapping(value: unknown): RecordValue | undefined {
   return isUnknownArray(value) && isRecord(value[0]) ? value[0] : undefined;
 }
 
+// Minecraft 26.4 的 minecraft:particle_type 注册表 (resources/minecraft-26.4.json),
+// 另保留 26.4 已移除的 item_snowball (26.3 及更早仍可用)
 export const VANILLA_PARTICLE_PATHS = new Set(
   `
   angry_villager ash block block_crumble block_marker bubble bubble_column_up bubble_pop
@@ -401,16 +403,18 @@ export const VANILLA_PARTICLE_PATHS = new Set(
   dust_color_transition dust_pillar dust_plume effect egg_crack elder_guardian electric_spark enchant
   enchanted_hit end_rod entity_effect explosion explosion_emitter falling_dripstone_lava
   falling_dripstone_water falling_dust falling_honey falling_lava falling_nectar
-  falling_obsidian_tear falling_spore_blossom falling_water firefly firework fishing flame flash geyser
+  falling_obsidian_tear falling_spore_blossom falling_water firefly firework fishing flame flash freezing
+  geyser
   geyser_base geyser_plume geyser_poof glow glow_squid_ink gust gust_emitter_large gust_emitter_small
   happy_villager heart infested instant_effect item item_cobweb item_slime item_snowball landing_honey
   landing_lava landing_obsidian_tear large_smoke lava mycelium nautilus note noxious_gas
-  noxious_gas_cloud ominous_spawning pale_oak_leaves pause_mob_growth poof portal raid_omen rain
+  noxious_gas_cloud ominous_spawning orange_poplar_leaves pale_oak_leaves pause_mob_growth poof portal
+  raid_omen rain red_poplar_leaves
   reset_mob_growth reverse_portal scrape sculk_charge sculk_charge_pop sculk_soul shriek small_flame
   small_gust smoke sneeze snowflake sonic_boom soul soul_fire_flame spit splash spore_blossom_air
   squid_ink sulfur_bubbles sulfur_cube_goo sweep_attack tinted_leaves totem_of_undying trail trial_omen
   trial_spawner_detection trial_spawner_detection_ominous underwater vault_connection vibration
-  warped_spore wax_off wax_on white_ash white_smoke witch
+  warped_spore wax_off wax_on white_ash white_smoke witch yellow_poplar_leaves
 `
     .trim()
     .split(/\s+/u),

@@ -138,6 +138,19 @@ export function validateImage(
               ),
             ),
           );
+        case "bedrock":
+          if (
+            typeof context.value === "object" &&
+            context.value !== null &&
+            !Array.isArray(context.value)
+          )
+            return undefined;
+          return oneProblem(
+            problem(
+              "invalid-image-bedrock",
+              `图片 ${candidate.rawId} 的 bedrock 必须是映射, 否则 CraftEngine 不会加载该图片`,
+            ),
+          );
         case "char":
           if (imageCharValue(context.value)) return undefined;
           return oneProblem(

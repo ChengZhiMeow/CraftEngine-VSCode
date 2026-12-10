@@ -303,7 +303,25 @@ export class DocumentCatalog {
     kind: "block" | "furniture",
     id: string,
   ): CatalogResolution<OpaqueIdDefinition> {
-    return this.resolveDefinitions(this.opaque(kind), id);
+    const resolution = this.resolveDefinitions(this.opaque(kind), id);
+    if (kind !== "furniture" || resolution.status !== "missing")
+      return resolution;
+    // CE 26.11 家具 alias: 没有同 ID 的真实家具时按别名解析 (别名已归一化为小写完整标识符)
+    const alias = makeIdentifier(id.toLowerCase(), "minecraft");
+    const candidates = this.snapshot.index.furniture.filter(
+      (value) =>
+        samePath(value.source.pack.resourcesRoot, this.resourcesRoot) &&
+        value.aliases?.includes(alias) === true,
+    );
+    if (candidates.length === 0) return resolution;
+    const selected =
+      candidates.find((candidate) => candidate.source.pack.active) ??
+      candidates[0]!;
+    return {
+      status: candidates.length === 1 ? "resolved" : "ambiguous",
+      selected,
+      candidates,
+    };
   }
 
   public resolveGeneric(

@@ -53,12 +53,12 @@ export const Messages = {
           `CraftEngine: 全量索引已重建（${items} 物品、${blocks} 方块、${furniture} 家具、${lootTables} 战利品表）`,
         text0011: "CraftEngine 配置索引与资源工具",
         text0012: "$(file-zip) 使用 Minecraft 离线素材包",
-        text0013: "从本地 ZIP 加载 Minecraft 26.2 全部资源和原版音频",
+        text0013: "从本地 ZIP 加载 Minecraft 26.4 全部资源和原版音频",
       },
       offlineAssets: {
         text0001: "使用离线素材包",
         text0002: "CraftEngine Minecraft 离线素材包",
-        text0003: "选择 Minecraft 26.2 离线素材包",
+        text0003: "选择 Minecraft 26.4 离线素材包",
         text0004: "CraftEngine YAML: 正在加载 Minecraft 离线素材包",
         text0005: "Minecraft 离线素材包已校验并加载",
         text0006: "重新加载窗口",
@@ -912,7 +912,8 @@ export const Messages = {
           text0010: "pack 作者；任意非 null 标量都会调用 toString()",
           text0011:
             "子包选择映射；键为一级 subpacks 目录 ID, 值使用 boolean-like 语义",
-          text0012: "独立 CraftEngine 翻译文件版本；26.9.2 固定为 83",
+          text0012:
+            "独立 CraftEngine 翻译文件版本；26.11 起写在 ___version___ (旧键 lang-version), 固定为 96",
           text0013: (separator: string) =>
             `任意嵌套翻译键；列表元素用 ${separator} 连接, 文件名决定 locale`,
           text0014:
@@ -1422,7 +1423,7 @@ export const Messages = {
           text0125: "minecraft:use_effects.speed_multiplier 必须是 0..1 的数字",
           text0126:
             "minecraft:swing_animation.type 必须是 none、whack、stab 之一",
-          text0127: "minecraft:swing_animation.duration 必须是大于 0 的整数",
+          text0127: "minecraft:swing_animation.duration 必须是非负整数",
           text0128:
             "minecraft:consumable.consume_seconds 必须是不小于 0 的数字",
           text0129: (values: string | number) =>
@@ -1637,7 +1638,8 @@ export const Messages = {
           text0321: "创造模式下允许破坏方块",
           text0322: "完成使用所需秒数",
           text0323: "使用动画",
-          text0324: "使用时播放的声音",
+          text0324:
+            "使用时播放的声音 (Minecraft 26.4 起省略则不播放; 旧版默认 entity.generic.eat)",
           text0325: "使用时显示粒子",
           text0326: "使用完成后执行的效果",
           text0327: "容器槽位, 范围 0..255",
@@ -1652,7 +1654,8 @@ export const Messages = {
           text0336: "阻止死亡后执行的效果",
           text0337: "附魔能力值, 必须大于 0",
           text0338: "装备槽",
-          text0339: "装备声音",
+          text0339:
+            "装备声音 (Minecraft 26.4 起省略则不播放; 旧版默认 item.armor.equip_generic)",
           text0340: "装备资源 ID",
           text0341: "第一人称遮罩贴图",
           text0342: "允许装备的实体或实体标签",
@@ -1661,7 +1664,8 @@ export const Messages = {
           text0345: "受伤时消耗耐久",
           text0346: "对实体交互时装备",
           text0347: "可使用剪刀卸下",
-          text0348: "剪下装备时的声音",
+          text0348:
+            "剪下装备时的声音 (Minecraft 26.4 起省略则不播放; 旧版默认 item.shears.snip)",
           text0349: "烟花飞行时长, 范围 0..255",
           text0350: "爆炸效果列表, 最多 256 个",
           text0351: "连续接触伤害的冷却 tick",
@@ -2016,8 +2020,8 @@ export const Messages = {
           text0046: "可被铁砧修改的自定义名称",
           text0047: "原版 custom_model_data；接受完整 NumberProvider",
           text0048: "仅在默认值时写入 CMD；接受完整 NumberProvider",
-          text0049: "原版 26.2 数据组件",
-          text0050: "原版 26.2 数据组件（独立注册 ID）",
+          text0049: "原版 26.4 数据组件",
+          text0050: "原版 26.4 数据组件（独立注册 ID）",
           text0051: "原版属性修饰器",
           text0052: "原版属性修饰器（独立注册 ID）",
           text0053: "PersistentDataContainer 数据",
@@ -3279,7 +3283,7 @@ export const Messages = {
           text0017: "客户端实体剔除设置（Premium）",
           text0018: "配置加载线程、日志过滤与兼容 hook",
           text0019: "调试分类、忽略数据包与堆栈输出",
-          text0020: "26.9.2 仅缓存且无公开调用者的旧 Bedrock 设置",
+          text0020: "基岩版（Geyser）资源包转换、实体、界面与玩家识别设置",
           text0031: "任一子 matcher 成立；缺失或空 terms 在 26.9.2 中恒 true",
           text0032: "全部子 matcher 成立；缺失或空 terms 恒 true",
           text0033: "对全部子 matcher 的 all-of 结果取反；空 terms 恒 false",
@@ -3350,7 +3354,7 @@ export const Messages = {
           text0104: "掉落物名称显示全局默认",
           text0105: "旧物品数据的 Mojang DataFixerUpper 设置",
           text0106:
-            "真实服务端 block state 容量；强制 0..100000, 首次加载后需重启",
+            "真实服务端 block state 容量；超出 0..1000000 会报错并夹取, 首次加载后需重启",
           text0107: "自定义方块声音系统",
           text0108: "Adventure 破坏检查把 custom variant 视为 vanilla base",
           text0109: "Adventure 放置检查把 custom variant 视为 vanilla base",
@@ -3500,8 +3504,6 @@ export const Messages = {
           text0251: (kind: string) => `${kind} 配方页 MiniMessage 标题`,
           text0252:
             "区块存储类型；未知值静默回退 mca, 修改已有 adaptor 后需重启",
-          text0253:
-            "用 CachedStorage 包装区块 storage；修改已有 adaptor 后需重启",
           text0254: "区块压缩算法编号；<=0 或 >5 强制为 4",
           text0255: "真实方块数据注入目标；首次加载后需重启",
           text0256: "区块卸载时 custom state 恢复为 vanilla state",
@@ -5179,7 +5181,7 @@ ${targetSelector}<h2>${eventId}</h2><p>${subtitle}</p><p class="muted">${sourceL
           text0142: (item: string, action: string) => `${item}的${action}`,
           text0143: (subject: string) => `${subject}声音`,
           text0144: (identifier: string, semantic: string) =>
-            `“${identifier}”表示${semantic}；内置 26.2 中文资源没有单独译名, 因此按该具体资源路径说明`,
+            `“${identifier}”表示${semantic}；内置 26.4 中文资源没有单独译名, 因此按该具体资源路径说明`,
           text0145: "原版属性",
           text0146: "原版效果",
           text0147: "原版声音",

@@ -73,6 +73,7 @@ const ROOT_FIELDS = new Set([
   "arguments",
   "overrides",
   "merges",
+  "alias",
 ]);
 const VARIANT_FIELDS = new Set([
   "loot_spawn_offset",
@@ -270,6 +271,15 @@ const BEHAVIOR_FIELDS = new Map<string, ReadonlySet<string>>([
     new Set(["data_key", "data-key", "sounds", "variants"]),
   ],
   ["glowing_furniture", new Set(["lights", "variants"])],
+  [
+    "simple_particle_furniture",
+    new Set([
+      "tick_interval",
+      "tick-interval",
+      "particles",
+      "variants",
+    ]),
+  ],
 ]);
 const CULLING_FIELDS = new Set([
   "aabb",
@@ -1424,6 +1434,10 @@ function behaviorVariantHitboxes(
       validateLights(value, source, variantPath, issues);
       continue;
     }
+    if (type === "simple_particle_furniture") {
+      validateParticleEmitters(value, source, variantPath, issues);
+      continue;
+    }
     if (!isRecord(value)) {
       issues.push(
         issue(
@@ -1469,6 +1483,42 @@ function behaviorVariantHitboxes(
     }
   }
   return result;
+}
+
+// SimpleParticleFurnitureBehaviorTemplate: particles 与 variants.<变体名> 都按 getSectionList 读取,
+// 即单个映射或映射列表; 每个映射里的 particle 等字段由 schema 校验
+function validateParticleEmitters(
+  value: unknown,
+  source: ConfigurationSource,
+  pathName: string,
+  issues: CoreIssue[],
+): void {
+  if (value === undefined || value === null || isRecord(value)) return;
+  if (!isUnknownArray(value)) {
+    issues.push(
+      issue(
+        source,
+        "invalid-furniture-particle-emitter",
+        `${pathName} 必须是粒子发射点映射或映射列表`,
+        "error",
+        pathName,
+      ),
+    );
+    return;
+  }
+  value.forEach((entry, index) => {
+    if (isRecord(entry) || (typeof entry === "string" && entry.includes("${")))
+      return;
+    issues.push(
+      issue(
+        source,
+        "invalid-furniture-particle-emitter",
+        `${pathName}.${index} 必须是粒子发射点映射`,
+        "error",
+        `${pathName}.${index}`,
+      ),
+    );
+  });
 }
 
 function validateLights(
@@ -1657,6 +1707,13 @@ function parseBehaviors(
     }
     if (builtInType === "glowing_furniture")
       validateLights(entry.lights, source, `${pathName}.lights`, issues);
+    if (builtInType === "simple_particle_furniture")
+      validateParticleEmitters(
+        entry.particles,
+        source,
+        `${pathName}.particles`,
+        issues,
+      );
     const hitboxes = behaviorVariantHitboxes(
       entry,
       type,
@@ -2088,6 +2145,7 @@ function parseFurniture(
             seat.path,
           ),
         );
+  const aliases = parseFurnitureAliases(raw, source, issues);
   const [namespace, value] = splitIdentifier(id, source.pack.namespace);
   const definition: FurnitureDefinition = {
     kind: "furniture",
@@ -2103,9 +2161,54 @@ function parseFurniture(
     ...(source.sectionKey.includes(":inline-furniture")
       ? { inlineOwnerItemId: id }
       : {}),
+    ...(aliases.length === 0 ? {} : { aliases }),
   };
   validateReferences(definition, options, issues);
   return definition;
+}
+
+// AbstractFurnitureManager#FurnitureParser (CE 26.11): alias 是单个 ID 或列表 (getAsIdentifier, 转小写,
+// 无命名空间时补 minecraft:), 全部家具加载后以 putIfAbsent 注册, 不会覆盖真实家具 ID
+function parseFurnitureAliases(
+  raw: Readonly<Record<string, unknown>>,
+  source: ConfigurationSource,
+  issues: CoreIssue[],
+): string[] {
+  if (raw.alias === undefined || raw.alias === null) return [];
+  const aliases: string[] = [];
+  const entries = isUnknownArray(raw.alias) ? raw.alias : [raw.alias];
+  entries.forEach((entry, index) => {
+    const pathName = isUnknownArray(raw.alias) ? `alias.${index}` : "alias";
+    if (typeof entry !== "string" && typeof entry !== "number") {
+      issues.push(
+        issue(
+          source,
+          "invalid-furniture-alias",
+          "家具 alias 必须是家具 ID 字符串或字符串列表",
+          "error",
+          pathName,
+        ),
+      );
+      return;
+    }
+    const text = String(entry);
+    if (text.includes("${")) return;
+    const alias = makeIdentifier(text.toLowerCase(), "minecraft");
+    if (!isValidIdentifier(alias)) {
+      issues.push(
+        issue(
+          source,
+          "invalid-furniture-alias",
+          `无效的家具别名“${text}”`,
+          "error",
+          pathName,
+        ),
+      );
+      return;
+    }
+    aliases.push(alias);
+  });
+  return [...new Set(aliases)];
 }
 
 function related(
@@ -2136,6 +2239,7 @@ export function buildFurnitureIndex(
     const parsed = parseFurniture(candidate, options, issues);
     return parsed ? [parsed] : [];
   });
+  validateFurnitureAliases(furniture, issues);
   for (const values of groupBy(
     furniture.filter((entry) => entry.source.pack.active),
     (entry) =>
@@ -2165,6 +2269,69 @@ export function buildFurnitureIndex(
         ),
     ),
   };
+}
+
+// 别名与真实家具 ID 冲突时 CE 保留真实家具 (putIfAbsent), 多个家具使用同一别名时先加载的生效
+function validateFurnitureAliases(
+  furniture: readonly FurnitureDefinition[],
+  issues: CoreIssue[],
+): void {
+  const active = furniture.filter((entry) => entry.source.pack.active);
+  const byRoot = groupBy(active, (entry) =>
+    canonicalPath(entry.source.pack.resourcesRoot),
+  );
+  for (const values of byRoot.values()) {
+    const ids = new Map(values.map((entry) => [entry.id, entry] as const));
+    const owners = new Map<string, FurnitureDefinition>();
+    for (const entry of values)
+      for (const alias of entry.aliases ?? []) {
+        const real = ids.get(alias);
+        if (real !== undefined) {
+          if (real !== entry)
+            issues.push(
+              issue(
+                entry.source,
+                "shadowed-furniture-alias",
+                `家具别名 ${alias} 与已有家具 ID 相同, 不会生效 (CraftEngine 保留真实家具)`,
+                "warning",
+                "alias",
+                false,
+                [
+                  {
+                    message: `家具 ${alias}`,
+                    uri: real.source.uri,
+                    range: real.source.idRange,
+                  },
+                ],
+              ),
+            );
+          continue;
+        }
+        const owner = owners.get(alias);
+        if (owner === undefined) {
+          owners.set(alias, entry);
+          continue;
+        }
+        if (owner !== entry)
+          issues.push(
+            issue(
+              entry.source,
+              "duplicate-furniture-alias",
+              `家具别名 ${alias} 已被 ${owner.id} 使用; CraftEngine 只保留先加载的家具`,
+              "warning",
+              "alias",
+              false,
+              [
+                {
+                  message: `家具 ${owner.id}`,
+                  uri: owner.source.uri,
+                  range: owner.source.idRange,
+                },
+              ],
+            ),
+          );
+      }
+  }
 }
 
 export function furnitureVariantNames(

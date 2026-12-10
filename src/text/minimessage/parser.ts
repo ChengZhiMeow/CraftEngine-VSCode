@@ -480,6 +480,27 @@ function validateTag(tag: MiniMessageTag): readonly MiniMessageIssue[] {
       maximum = 5;
       break;
   }
+  // CE 26.11 (NamedArgumentTag.java:29,56,78) 不再把 x.attr.<命名空间> 与下一个参数拼回属性 ID:
+  // <arg:player.attr.minecraft:max_health> 现在查找键 player.attr.minecraft, max_health 成了默认值
+  if (
+    (tag.name === "arg" || tag.name === "viewer_arg") &&
+    tag.arguments.length >= 2
+  ) {
+    const key = tag.arguments[0];
+    const attribute = tag.arguments[1];
+    const match = key ? /^(.*\.attr)\.([a-z0-9_.-]+)$/u.exec(key.value) : null;
+    if (key && attribute && match && attribute.value.length > 0) {
+      const fullKey = `${key.value}:${attribute.value}`;
+      issues.push(
+        warning(
+          "minimessage-arg-attribute-namespace",
+          `CraftEngine 26.11 起 <${tag.name}> 不再拼接属性命名空间: 这里查找的是键 ${key.value}, ${attribute.value} 会被当作默认值。` +
+            `请改写为 <${tag.name}:'${fullKey}'> 或 <${tag.name}:${match[1]}.${attribute.value}>`,
+          { start: key.range.start, end: attribute.range.end },
+        ),
+      );
+    }
+  }
   if (maximum !== undefined && tag.arguments.length > maximum) {
     const firstExtra = tag.arguments[maximum];
     const lastExtra = tag.arguments.at(-1);

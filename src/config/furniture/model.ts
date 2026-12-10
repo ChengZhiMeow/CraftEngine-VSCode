@@ -69,4 +69,25 @@ export interface FurnitureDefinition extends OpaqueIdDefinition {
   readonly variants: ReadonlyMap<string, FurnitureVariantDefinition>;
   readonly behaviors: readonly FurnitureBehaviorDefinition[];
   readonly inlineOwnerItemId?: string;
+  // CE 26.11 的 alias: 按 ID 查找家具时可用的别名 (已归一化为小写完整标识符);
+  // 只在没有同 ID 的真实家具时生效
+  readonly aliases?: readonly string[];
+}
+
+// 家具 ID 是否指向该家具: 真实 ID 优先, 别名只在没有同 ID 的真实家具时生效 (由调用方判断)
+export function furnitureHasAlias(
+  definition: Pick<FurnitureDefinition, "aliases">,
+  id: string,
+): boolean {
+  return definition.aliases?.includes(id) ?? false;
+}
+
+// 按 CE 的规则查找家具: 先找真实 ID, 找不到再找别名 (先加载的别名优先)
+export function findFurnitureById<
+  T extends Pick<FurnitureDefinition, "id" | "aliases">,
+>(furniture: readonly T[], id: string): T | undefined {
+  return (
+    furniture.find((entry) => entry.id === id) ??
+    furniture.find((entry) => furnitureHasAlias(entry, id))
+  );
 }

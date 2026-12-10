@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { promises as fs, type Stats } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+
+import AdmZip from "adm-zip";
 
 import type { PackSource } from "../config/model.js";
 import { parsePackMetadata } from "../config/parsing/packMetadata.js";
@@ -217,17 +221,53 @@ async function listConfigurationFiles(root: string): Promise<string[]> {
   return result;
 }
 
+// PackSource.loadArchive (CE 26.11): ZIP 根目录必须有 pack.yml, 解压后按普通资源包读取。
+// 扩展把 ZIP 解压到按路径+大小+修改时间区分的临时缓存, 只用于索引与跳转, 不在其中报诊断
+async function extractArchivePack(zipPath: string): Promise<string | undefined> {
+  let stats: Stats;
+  try {
+    stats = await fs.stat(zipPath);
+  } catch {
+    return undefined;
+  }
+  const key = createHash("sha1")
+    .update(`${canonicalPath(zipPath)}\u0000${stats.size}\u0000${stats.mtimeMs}`)
+    .digest("hex")
+    .slice(0, 16);
+  const target = path.join(
+    os.tmpdir(),
+    "craftengine-yaml-archives",
+    key,
+    path.basename(zipPath),
+  );
+  const marker = path.join(path.dirname(target), ".complete");
+  if (await file(marker)) return target;
+  try {
+    const archive = new AdmZip(zipPath);
+    const metadata = archive.getEntry("pack.yml");
+    if (!metadata || metadata.isDirectory) return undefined;
+    await fs.rm(path.dirname(target), { recursive: true, force: true });
+    await fs.mkdir(target, { recursive: true });
+    archive.extractAllTo(target, true);
+    await fs.writeFile(marker, zipPath, "utf8");
+    return target;
+  } catch {
+    return undefined;
+  }
+}
+
 async function scanPack(
   resourcesRoot: string,
   folderName: string,
   packOrder: number,
   overlay: TextOverlay,
   targetVersion: string,
+  archive?: { readonly zipPath: string; readonly folder: string },
 ): Promise<{
   packs: PackSource[];
   files: Array<{ path: string; pack: PackSource }>;
 }> {
-  const folder = path.join(resourcesRoot, folderName);
+  const folder = archive?.folder ?? path.join(resourcesRoot, folderName);
   const metadataText = await readText(
     path.join(folder, "pack.yml"),
     overlay,
@@ -236,7 +276,12 @@ async function scanPack(
     namespace,
     enabled,
     activeSubpacks: selected,
-  } = parsePackMetadata(metadataText, folderName, targetVersion);
+  } = parsePackMetadata(
+    metadataText,
+    // ZIP 的默认命名空间是去掉 .zip 的文件名 (PackSource.defaultNamespace)
+    archive ? folderName.slice(0, -".zip".length) : folderName,
+    targetVersion,
+  );
   const selectedSet = new Set(selected);
   const baseResourcePackRoot = path.join(folder, "resourcepack");
   const base: PackSource = {
@@ -251,6 +296,7 @@ async function scanPack(
     blueprintRoot: path.join(folder, "blueprint"),
     scriptRoot: path.join(folder, "script"),
     loadOrder: packOrder * 1000,
+    ...(archive ? { archive: archive.zipPath } : {}),
   };
   const packs: PackSource[] = [base];
   const files = (await listConfigurationFiles(base.configurationRoot)).map(
@@ -284,6 +330,7 @@ async function scanPack(
         blueprintRoot: path.join(normalizedFolder, "blueprint"),
         scriptRoot: path.join(normalizedFolder, "script"),
         loadOrder: packOrder * 1000 + subpackOrder,
+        ...(archive ? { archive: archive.zipPath } : {}),
       };
       subpackOrder += 1;
       packs.push(pack);
@@ -333,17 +380,28 @@ export async function scanResources(
     }
     let order = 0;
     for (const entry of entries) {
-      if (
-        entry.name.startsWith(".") ||
-        !(await directory(path.join(resourcesRoot, entry.name)))
-      )
-        continue;
+      if (entry.name.startsWith(".")) continue;
+      const entryPath = path.join(resourcesRoot, entry.name);
+      let archive: { zipPath: string; folder: string } | undefined;
+      if (!(await directory(entryPath))) {
+        // CE 26.11: 同名 (去掉 .zip) 文件夹优先于 ZIP 资源包
+        if (
+          !entry.name.toLowerCase().endsWith(".zip") ||
+          !(await file(entryPath)) ||
+          (await directory(path.join(resourcesRoot, entry.name.slice(0, -4))))
+        )
+          continue;
+        const folder = await extractArchivePack(entryPath);
+        if (folder === undefined) continue;
+        archive = { zipPath: entryPath, folder };
+      }
       const scanned = await scanPack(
         resourcesRoot,
         entry.name,
         order,
         overlay,
         targetVersion,
+        archive,
       );
       packs.push(...scanned.packs);
       configurationFiles.push(...scanned.files);

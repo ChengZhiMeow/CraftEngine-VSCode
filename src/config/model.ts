@@ -37,6 +37,8 @@ export interface PackSource {
   readonly blueprintRoot?: string;
   readonly scriptRoot?: string;
   readonly loadOrder: number;
+  // CE 26.11 起 resources/<名称>.zip 也是资源包: 这里记录源 ZIP 路径, folder 指向只读解压缓存
+  readonly archive?: string;
 }
 
 export interface ConfigurationTemplateDefinition {

@@ -297,6 +297,7 @@ const BEHAVIOR_NAMES: Readonly<Record<string, string>> = {
   simple_storage_furniture: Messages.web.furniture.preview.text0011,
   display_item_furniture: Messages.web.furniture.preview.text0012,
   glowing_furniture: Messages.web.furniture.preview.text0013,
+  simple_particle_furniture: "粒子家具",
 };
 const ROTATION_RULE_DETAILS: Readonly<
   Record<

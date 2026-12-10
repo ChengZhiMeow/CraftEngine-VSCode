@@ -14,6 +14,7 @@ import { legacyKeyAccepted } from "../registry/legacyKeys.js";
 import { validateSchemaNumberProviders } from "../number-provider/validation.js";
 import { craftEngineBoolean } from "../parsing/packMetadata.js";
 import { buildFurnitureIndex } from "../furniture/parser.js";
+import { findFurnitureById } from "../furniture/model.js";
 import type { FurnitureDefinition } from "../furniture/model.js";
 import type { JukeboxSongDefinition } from "../jukebox/model.js";
 import type { CoreIssue, TextRange } from "../../diagnostics/model.js";
@@ -1164,6 +1165,52 @@ function validateLegacyItemModel(
   });
 }
 
+// ItemProcessors.collectNetworkProcessors (CE 26.11 ItemProcessors.java:87-123):
+// 未实现 NetworkItemProcessor 的处理器在 client-bound-data 里直接报错, conditional 递归检查其 data
+export const NON_NETWORK_ITEM_PROCESSORS: ReadonlySet<string> = new Set([
+  "external",
+  "id",
+  "pdc",
+  "jukebox_playable",
+  "use_remainder",
+  "random_values",
+  "randoms",
+  "function",
+  "functions",
+  "arguments",
+  "set_arguments",
+]);
+
+function validateNetworkItemProcessors(
+  container: Readonly<Record<string, unknown>>,
+  containerPath: string,
+  source: ConfigurationSource,
+  issues: CoreIssue[],
+): void {
+  for (const [key, value] of Object.entries(container)) {
+    const local = localCraftEngineType(key)?.replaceAll("-", "_");
+    if (local === undefined) continue;
+    const path = `${containerPath}.${key}`;
+    if (NON_NETWORK_ITEM_PROCESSORS.has(local)) {
+      issues.push(
+        issueAtKey(
+          source,
+          "item-processor-not-network",
+          `物品处理器 ${key} 不支持 client-bound-data (CE 26.11 起会拒绝加载该物品)`,
+          "error",
+          path,
+        ),
+      );
+      continue;
+    }
+    if ((local === "conditional" || local === "condition") && isRecord(value)) {
+      const nested = value.data;
+      if (isRecord(nested))
+        validateNetworkItemProcessors(nested, `${path}.data`, source, issues);
+    }
+  }
+}
+
 function validateItemConfiguration(
   raw: Readonly<Record<string, unknown>>,
   source: ConfigurationSource,
@@ -1241,6 +1288,13 @@ function validateItemConfiguration(
       );
     }
   }
+  // CE 26.11 (config 148) 起 client-bound-data 只接受能作用于发往客户端物品的处理器
+  if (options.configVersion === undefined || options.configVersion >= 148)
+    for (const containerName of ["client_bound_data", "client-bound-data"]) {
+      const container = raw[containerName];
+      if (isRecord(container))
+        validateNetworkItemProcessors(container, containerName, source, issues);
+    }
   for (const containerName of [
     "data",
     "client_bound_data",
@@ -2248,14 +2302,16 @@ function validateFurnitureItemReferences(
       }
       if (/\$\{/u.test(behavior.furniture)) return;
       const root = canonicalPath(item.source.pack.resourcesRoot);
-      if (
-        !furniture.some(
+      // CE 26.11 起家具可以声明 alias: 先按真实 ID 找, 找不到再按别名找
+      const target = findFurnitureById(
+        furniture.filter(
           (entry) =>
-            entry.id === id &&
             canonicalPath(entry.source.pack.resourcesRoot) === root &&
             entry.source.pack.active,
-        )
-      )
+        ),
+        id,
+      );
+      if (!target)
         issues.push(
           issueAtValue(
             item.source,
@@ -2265,12 +2321,6 @@ function validateFurnitureItemReferences(
             fieldPath,
           ),
         );
-      const target = furniture.find(
-        (entry) =>
-          entry.id === id &&
-          canonicalPath(entry.source.pack.resourcesRoot) === root &&
-          entry.source.pack.active,
-      );
       if (target && isRecord(behavior.rules))
         for (const variant of Object.keys(behavior.rules)) {
           if (!target.variants.has(variant))
@@ -2369,6 +2419,62 @@ function relatedItems(
     }));
 }
 
+// AbstractItemManager.java:808-815 (CE 26.11): alias 是单个 ID 或列表, 无命名空间时补 minecraft:,
+// 只在 ID 未被真实自定义物品占用时生效; 与原版物品同名会让该自定义物品接管原版物品
+function parseItemAliases(
+  raw: Readonly<Record<string, unknown>>,
+  source: ConfigurationSource,
+  options: ItemBuildOptions,
+  issues: CoreIssue[],
+): string[] {
+  const aliasField = field(raw, ["alias"]);
+  if (aliasField === undefined) return [];
+  const aliases: string[] = [];
+  const entries = isUnknownArray(aliasField[1])
+    ? aliasField[1]
+    : [aliasField[1]];
+  for (const entry of entries) {
+    if (typeof entry !== "string") {
+      issues.push(
+        issue(
+          source,
+          "invalid-item-alias",
+          "物品 alias 必须是物品 ID 字符串或字符串列表",
+          "error",
+          aliasField[0],
+        ),
+      );
+      continue;
+    }
+    if (entry.includes("${")) continue;
+    const alias = makeIdentifier(entry.toLowerCase(), "minecraft");
+    if (!isValidIdentifier(alias)) {
+      issues.push(
+        issue(
+          source,
+          "invalid-item-alias",
+          `无效的物品别名“${entry}”`,
+          "error",
+          aliasField[0],
+        ),
+      );
+      continue;
+    }
+    if (options.vanillaMaterials?.has(alias))
+      issues.push(
+        issue(
+          source,
+          "item-alias-overrides-vanilla",
+          `别名 ${alias} 与原版物品同名; CraftEngine 会用该自定义物品接管原版物品`,
+          "warning",
+          aliasField[0],
+        ),
+      );
+    aliases.push(alias);
+  }
+  return aliases;
+}
+
 function parseItem(
   candidate: ConfigurationCandidateInput,
   options: ItemBuildOptions,
@@ -2409,6 +2515,8 @@ function parseItem(
       ),
     );
   }
+
+  const aliases = parseItemAliases(raw, source, options, issues);
 
   const clientMaterialField = field(raw, [
     "client_bound_material",
@@ -2557,6 +2665,7 @@ function parseItem(
     ...(equipmentAssetId === undefined ? {} : { equipmentAssetId }),
     ...(equipmentSlot === undefined ? {} : { equipmentSlot }),
     behaviors: records(behaviorsField?.[1]),
+    ...(aliases.length === 0 ? {} : { aliases }),
     claimsModelSlot:
       Object.hasOwn(raw, "model") ||
       Object.hasOwn(raw, "models") ||
@@ -2565,6 +2674,53 @@ function parseItem(
       Object.hasOwn(raw, "legacy_model") ||
       Object.hasOwn(raw, "legacy-model"),
   };
+}
+
+// CE 26.11 AbstractItemManager: 别名在所有物品加载完后用 putIfAbsent 合并进 ID 表,
+// 所以与真实物品 ID 相同的别名会被忽略, 多个物品声明同一别名时只有先加载的生效
+function addItemAliasConflicts(
+  items: readonly ItemDefinition[],
+  issues: CoreIssue[],
+): void {
+  const active = items.filter((item) => item.source.pack.active);
+  const byRoot = groupBy(active, (item) =>
+    canonicalPath(item.source.pack.resourcesRoot),
+  );
+  for (const values of byRoot.values()) {
+    const ids = new Set(values.map((item) => item.id));
+    const owners = new Map<string, ItemDefinition>();
+    for (const item of values) {
+      for (const alias of item.aliases ?? []) {
+        if (ids.has(alias)) {
+          issues.push(
+            issue(
+              item.source,
+              "item-alias-shadowed",
+              `别名 ${alias} 与已有的自定义物品 ID 相同, CraftEngine 会忽略这个别名`,
+              "warning",
+              "alias",
+            ),
+          );
+          continue;
+        }
+        const owner = owners.get(alias);
+        if (owner === undefined) {
+          owners.set(alias, item);
+          continue;
+        }
+        if (owner === item) continue;
+        issues.push(
+          issue(
+            item.source,
+            "duplicate-item-alias",
+            `别名 ${alias} 已被物品 ${owner.id} 声明; CraftEngine 只保留先加载的那个`,
+            "warning",
+            "alias",
+          ),
+        );
+      }
+    }
+  }
 }
 
 function addItemConflicts(
@@ -2687,6 +2843,7 @@ export function buildItemIndex(
   validateBlockItemReferences(items, blockIndex.blocks, issues);
   validateFurnitureItemReferences(items, furnitureIndex.furniture, issues);
   addItemConflicts(items, issues);
+  addItemAliasConflicts(items, issues);
   const visibleIssues = issues.filter(
     (entry) =>
       options.includeInactiveDiagnostics ||

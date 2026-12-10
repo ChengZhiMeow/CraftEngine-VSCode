@@ -1,6 +1,9 @@
 import * as vscode from "vscode";
 
+import type { OpaqueIdDefinition } from "../config/model.js";
+import type { FurnitureDefinition } from "../config/furniture/model.js";
 import type { TextRange } from "../diagnostics/model.js";
+import { makeIdentifier } from "../util/identifiers.js";
 import type { VanillaAssetStore } from "../minecraft/assets/store.js";
 import {
   blueprintLookup,
@@ -207,11 +210,19 @@ export class CraftEngineDefinitionProvider
     );
     if (configurationReference) {
       const locations: vscode.Location[] = [];
-      for (const target of configurationTargets(
+      const targets = configurationTargets(
         this.workspaceIndex,
         document,
         configurationReference,
-      )) {
+      );
+      for (const target of targets.length > 0 ||
+      configurationReference.kind !== "furniture"
+        ? targets
+        : furnitureAliasTargets(
+            this.workspaceIndex.forDocument(document)?.opaque("furniture") ??
+              [],
+            configurationReference.identifier,
+          )) {
         const source = targetSource(target);
         const uri = vscode.Uri.parse(source.uri);
         const targetDocument =
@@ -274,7 +285,10 @@ export class CraftEngineDefinitionProvider
       addSource(item.source.uri, item.source.idRange);
     const catalog = this.workspaceIndex.forDocument(document);
     for (const kind of ["block", "furniture"] as const) {
-      for (const entry of catalog?.resolveOpaque(kind, token).candidates ?? [])
+      const candidates = catalog?.resolveOpaque(kind, token).candidates ?? [];
+      for (const entry of candidates.length > 0 || kind !== "furniture"
+        ? candidates
+        : furnitureAliasTargets(catalog?.opaque("furniture") ?? [], token))
         addSource(entry.source.uri, entry.source.idRange);
     }
     for (const song of catalog?.resolveJukeboxSong(token).candidates ?? [])
@@ -302,4 +316,20 @@ export class CraftEngineDefinitionProvider
     }
     return locations;
   }
+}
+
+// CE 26.11 家具 alias: 没有同 ID 的真实家具时, 按别名跳转到声明该别名的家具
+function furnitureAliasTargets(
+  furniture: readonly OpaqueIdDefinition[],
+  token: string,
+): readonly OpaqueIdDefinition[] {
+  if (token === "") return [];
+  const id = makeIdentifier(token.toLowerCase(), "minecraft");
+  const matches = furniture.filter((entry) =>
+    (entry as Partial<Pick<FurnitureDefinition, "aliases">>).aliases?.includes(
+      id,
+    ),
+  );
+  const active = matches.filter((entry) => entry.source.pack.active);
+  return active.length > 0 ? active : matches;
 }

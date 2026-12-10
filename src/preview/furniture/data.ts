@@ -9,9 +9,9 @@ import type { ItemDefinition } from "../../config/item/model.js";
 import { makeIdentifier } from "../../util/identifiers.js";
 import { isRecord, isUnknownArray } from "../../util/records.js";
 import {
-  MINECRAFT_26_2_ENTITY_DIMENSIONS,
-  MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT,
-} from "../../generated/minecraft26_2EntityDimensions.js";
+  MINECRAFT_26_4_ENTITY_DIMENSIONS,
+  MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT,
+} from "../../generated/minecraft26_4EntityDimensions.js";
 
 import { Messages } from "../../messages.js";
 export const FURNITURE_HITBOX_COLORS = Object.freeze({
@@ -35,8 +35,8 @@ export const FURNITURE_ROTATION_RULES = [
 export type FurnitureRotationRule = (typeof FURNITURE_ROTATION_RULES)[number];
 
 export {
-  MINECRAFT_26_2_ENTITY_DIMENSIONS,
-  MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT,
+  MINECRAFT_26_4_ENTITY_DIMENSIONS,
+  MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT,
 };
 
 export interface FurniturePreviewElement {
@@ -232,9 +232,14 @@ function behaviorTargetsFurniture(
   }
   if (isRecord(behavior.furniture))
     return furniture.inlineOwnerItemId === item.id;
+  if (typeof behavior.furniture !== "string") return false;
   return (
-    typeof behavior.furniture === "string" &&
-    makeIdentifier(behavior.furniture, item.namespace) === furniture.id
+    makeIdentifier(behavior.furniture, item.namespace) === furniture.id ||
+    // CE 26.11 家具 alias: 物品可以通过别名引用家具
+    (furniture.aliases?.includes(
+      makeIdentifier(behavior.furniture.toLowerCase(), "minecraft"),
+    ) ??
+      false)
   );
 }
 
@@ -340,9 +345,9 @@ export function furnitureSeatPreview(
 ): FurniturePreviewSeat {
   const offset = furnitureRelativePreviewPosition(seat.position, furnitureYaw);
   const carrierPassengerAttachment = seat.limitedRotation
-    ? (MINECRAFT_26_2_ENTITY_DIMENSIONS["minecraft:armor_stand"]
+    ? (MINECRAFT_26_4_ENTITY_DIMENSIONS["minecraft:armor_stand"]
         ?.passengerAttachment ?? 1.975) * 0.5
-    : (MINECRAFT_26_2_ENTITY_DIMENSIONS["minecraft:item_display"]
+    : (MINECRAFT_26_4_ENTITY_DIMENSIONS["minecraft:item_display"]
         ?.passengerAttachment ?? 0);
   const carrierOffset = -carrierPassengerAttachment;
   const mountPosition: FurnitureVector3 = [
@@ -357,15 +362,15 @@ export function furnitureSeatPreview(
   ];
   const position: FurnitureVector3 = [
     cleanPreviewNumber(
-      carrierPosition[0] - MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT[0],
+      carrierPosition[0] - MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT[0],
     ),
     cleanPreviewNumber(
       carrierPosition[1] +
         carrierPassengerAttachment -
-        MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT[1],
+        MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT[1],
     ),
     cleanPreviewNumber(
-      carrierPosition[2] - MINECRAFT_26_2_PLAYER_VEHICLE_ATTACHMENT[2],
+      carrierPosition[2] - MINECRAFT_26_4_PLAYER_VEHICLE_ATTACHMENT[2],
     ),
   ];
   return {
@@ -547,7 +552,7 @@ export function furnitureHitboxGeometry(
     }
     case "custom": {
       const dimensions = hitbox.entityType
-        ? MINECRAFT_26_2_ENTITY_DIMENSIONS[hitbox.entityType]
+        ? MINECRAFT_26_4_ENTITY_DIMENSIONS[hitbox.entityType]
         : undefined;
       if (!dimensions)
         return [

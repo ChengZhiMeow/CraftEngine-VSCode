@@ -22,6 +22,7 @@ import type {
 } from "../schema/types.js";
 import { semanticForField } from "../schema/types.js";
 import { isRecord, isUnknownArray } from "../../util/records.js";
+import { VANILLA_BLOCK_SOUND_TYPES } from "./soundTypes.js";
 
 import { Messages } from "../../messages.js";
 interface FieldOptions {
@@ -365,6 +366,35 @@ const AUTO_STATE_DETAIL_FIELDS: readonly SchemaField[] = [
   ),
 ];
 
+// CE 26.11 AbstractBlockManager#blockStateVariant: 外观段上的 x/y/z/uvlock/weight/offset
+// 只对 texture(s)、blueprint 形式, 以及写了 offset 的字符串 model 生效
+const APPEARANCE_VARIANT_FIELDS: readonly SchemaField[] = [
+  field(
+    "offset",
+    "模型偏移 (单位: 像素, 1/16 方块), 在 x/y/z 旋转前作用于模型空间; 支持 [x, y, z]、\"x,y,z\" 或单个数字 (CE 26.11+). 外观段上只对 texture(s)、blueprint 与字符串 model 生效",
+  ),
+  number(
+    "x",
+    "绕 X 轴旋转 (90 的倍数); 外观段上只对 texture(s)、blueprint, 以及同时写了 offset 的字符串 model 生效",
+  ),
+  number(
+    "y",
+    "绕 Y 轴旋转 (90 的倍数); 外观段上只对 texture(s)、blueprint, 以及同时写了 offset 的字符串 model 生效",
+  ),
+  number(
+    "z",
+    "绕 Z 轴旋转 (90 的倍数); 外观段上只对 texture(s)、blueprint, 以及同时写了 offset 的字符串 model 生效",
+  ),
+  bool(
+    "uvlock",
+    "旋转时是否锁定贴图 UV; 外观段上只对 texture(s)、blueprint, 以及同时写了 offset 的字符串 model 生效",
+  ),
+  number(
+    "weight",
+    "随机模型权重; 外观段上只对 texture(s)、blueprint, 以及同时写了 offset 的字符串 model 生效",
+  ),
+];
+
 const VISUAL_FIELDS: readonly SchemaField[] = [
   AUTO_STATE_FIELD,
   field("state", Messages.src.config.block.schema.text0106, {
@@ -387,6 +417,7 @@ const VISUAL_FIELDS: readonly SchemaField[] = [
     "entity_render",
     "entity-render",
   ]),
+  ...APPEARANCE_VARIANT_FIELDS,
 ];
 
 export const BLOCK_ROOT_FIELDS: readonly SchemaField[] = [
@@ -447,6 +478,10 @@ const MODEL_FIELDS: readonly SchemaField[] = [
   number("z", Messages.src.config.block.schema.text0135),
   bool("uvlock", Messages.src.config.block.schema.text0136),
   number("weight", Messages.src.config.block.schema.text0137),
+  field(
+    "offset",
+    "模型偏移 (单位: 像素, 1/16 方块), 在 x/y/z 旋转前作用于模型空间; 支持 [x, y, z]、\"x,y,z\" 或单个数字. CE 会生成偏移后的派生模型, 元素被限制在 [-16, 32] 内 (CE 26.11+)",
+  ),
   mapping("generation", Messages.src.config.block.schema.text0138),
 ];
 
@@ -544,6 +579,30 @@ const RENDERER_COMMON: readonly SchemaField[] = [
   }),
   field("position", Messages.src.config.block.schema.text0180),
   list("conditions", Messages.src.config.block.schema.text0181, ["condition"]),
+  mapping(
+    "offset",
+    "按方块坐标产生的伪随机位移 (与原版 OffsetType 相同的坐标哈希, 忽略 Y 坐标); 包含 type/horizontal/vertical (CE 26.11+)",
+  ),
+];
+export const BLOCK_RENDERER_OFFSET_TYPES = ["none", "xz", "xyz"] as const;
+const RENDERER_OFFSET_FIELDS: readonly SchemaField[] = [
+  field("type", "位移类型 (不区分大小写); 默认 none, 即不位移", {
+    values: BLOCK_RENDERER_OFFSET_TYPES,
+    valueDetails: {
+      none: "不位移",
+      xz: "只在水平方向 (X/Z) 随机位移",
+      xyz: "水平方向随机位移, 同时在 Y 方向向下随机位移",
+    },
+    snippet: `type: \${1|${BLOCK_RENDERER_OFFSET_TYPES.join(",")}|}`,
+  }),
+  number(
+    "horizontal",
+    "X/Z 方向最大位移 (方块), 取值范围 [-horizontal, horizontal]; 不小于 0, 默认 0.25",
+  ),
+  number(
+    "vertical",
+    "Y 方向最大位移 (方块), 取值范围 [-vertical, 0]; 只对 xyz 生效, 不小于 0, 默认 0.2",
+  ),
 ];
 const DISPLAY_RENDERER_COMMON: readonly SchemaField[] = [
   field("scale", Messages.src.config.block.schema.text0182),
@@ -778,7 +837,19 @@ export const BLOCK_SETTING_FIELDS: readonly SchemaField[] = [
     valueDetails: BLOCK_INSTRUMENT_DETAILS,
     snippet: `instrument: \${1|${BLOCK_INSTRUMENTS.join(",")}|}`,
   }),
-  mapping("sounds", Messages.src.config.block.schema.text0261),
+  field(
+    "sounds",
+    `${Messages.src.config.block.schema.text0261}; 也可写原版 SoundType 名称 (不区分大小写, 如 stone、lantern), 由 CE 按原版比例推导五个通道 (CE 26.11+)`,
+    {
+      values: VANILLA_BLOCK_SOUND_TYPES,
+      snippet: "sounds:\n  ${0}",
+    },
+  ),
+  field(
+    "particle",
+    "方块粒子: 写物品 ID 时对 break/step/hit/fall 统一使用该物品的 item 粒子; 也可写包含 break/step/hit/fall 的映射, 分别配置粒子 (CE 26.11+)",
+    { valueProvider: "item-id" },
+  ),
   field("fluid_state", Messages.src.config.block.schema.text0262, {
     values: ["water", "empty"],
     valueDetails: {
@@ -1120,7 +1191,8 @@ const behaviorFields = new Map<string, readonly SchemaField[]>([
       f("feature", Messages.src.config.block.schema.text0366, {
         aliases: ["configured_feature", "configured-feature"],
         valueProvider: "configured-feature-id",
-        registry: "minecraft:worldgen/configured_feature",
+        // 26.3 起 configured feature 注册表改名为 minecraft:worldgen/feature
+        registry: "minecraft:worldgen/feature",
         required: true,
       }),
       f("structure", "原版结构 ID; 与 feature 二选一, 同时存在时优先生成结构", {
@@ -1859,6 +1931,9 @@ function visualFields(
   if (first && ["entity_renderer", "entity_render"].includes(first)) {
     const rendererPath = path.slice(1).filter((entry) => !/^\d+$/u.test(entry));
     const tail = rendererPath.at(-1);
+    // offset 里的 type 是位移类型, 不能当成渲染器 type 去分派
+    if (tail === "offset" && rendererPath.length === 1)
+      return RENDERER_OFFSET_FIELDS;
     if (tail === "brightness") return BRIGHTNESS_FIELDS;
     if (tail === "tint_source")
       return tintSourceFields(context.siblingValues.get("type"));
@@ -1935,6 +2010,7 @@ export function blockFieldsForContext(
                 .map((value) =>
                   value.replace(/#.*$/u, "").replaceAll("-", "_"),
                 ),
+              context,
             );
       return [
         field("appearance", Messages.src.config.block.schema.text0512, {
@@ -1954,6 +2030,7 @@ export function blockFieldsForContext(
             .map((value) =>
               value.replace(/#.*$/u, "").replaceAll("-", "_"),
             ),
+          context,
         );
   if (first === "entity_culling") return CULLING_FIELDS;
   if (first === "behavior" || first === "behaviors") {
@@ -2003,10 +2080,40 @@ export function blockFieldsForContext(
   return [];
 }
 
-function settingNestedFields(path: readonly string[]): readonly SchemaField[] {
+const BLOCK_PARTICLE_CHANNEL_FIELDS: readonly SchemaField[] = [
+  mapping(
+    "break",
+    "破坏方块时的粒子; 默认位置 0.5,0.7,0.5、数量 64、扩散 0.22、速度 0.35 (item 粒子为 0.085)",
+  ),
+  mapping(
+    "step",
+    "在方块上行走时的粒子; 未写 x/y/z/count/speed/offset_* 时使用原版疾跑式方向粒子",
+  ),
+  mapping("hit", "挖掘方块时的粒子; 默认数量 1、速度 0.02"),
+  mapping(
+    "fall",
+    "落到方块上时的粒子; 未写 count 时数量随下落距离变化, 默认速度 0.15 (item 粒子为 0.055)",
+  ),
+];
+
+function settingNestedFields(
+  rawPath: readonly string[],
+  context: SchemaContext,
+): readonly SchemaField[] {
+  const path = rawPath.filter((entry) => !/^\d+$/u.test(entry));
   const first = path[0];
   if (first === "sounds")
     return path.length === 1 ? SOUND_CHANNEL_FIELDS : SOUND_DATA_FIELDS;
+  // CE 26.11 BlockParticles: particle.<break|step|hit|fall> 都是完整的 ParticleConfig
+  if (first === "particle") {
+    if (path.length === 1) return BLOCK_PARTICLE_CHANNEL_FIELDS;
+    if (
+      path.length === 2 &&
+      BLOCK_PARTICLE_CHANNEL_FIELDS.some((entry) => entry.label === path[1])
+    )
+      return particleConfigFieldsForType(context.siblingValues.get("particle"));
+    return [];
+  }
   if (first === "destroy_stages") {
     if (path.at(-1) === "brightness") return BRIGHTNESS_FIELDS;
     return DESTROY_STAGE_FIELDS;

@@ -13,6 +13,10 @@ import {
   numberProviderFields as sharedNumberProviderFields,
   resolveNumberProviderType,
 } from "../number-provider/schema.js";
+import { LEGACY_CONFIG_VERSION } from "../files/standalone.js";
+import { CURRENT_CONFIG_VERSION } from "../registry/legacyKeys.js";
+import { ITEM_DATA_FIELDS, itemFieldsForContext } from "../item/schema.js";
+import { NON_NETWORK_ITEM_PROCESSORS } from "../item/parser.js";
 
 import { Messages } from "../../messages.js";
 
@@ -118,9 +122,9 @@ const requiredString = (
 export const CONFIG_FILE_TOP_LEVEL_FIELDS: readonly SchemaField[] = [
   field("___version___", "配置格式版本；旧版本号会被 CraftEngine 自动升级", {
     aliases: ["config-version"],
-    values: ["114", "84"],
+    values: [String(CURRENT_CONFIG_VERSION), LEGACY_CONFIG_VERSION],
     required: true,
-    snippet: '___version___: "114"',
+    snippet: `___version___: "${CURRENT_CONFIG_VERSION}"`,
   }),
   bool("metrics", Messages.src.config.schema.configFile.text0002),
   bool("update-checker", Messages.src.config.schema.configFile.text0003),
@@ -145,16 +149,14 @@ export const CONFIG_FILE_TOP_LEVEL_FIELDS: readonly SchemaField[] = [
     Messages.src.config.schema.configFile.text0017,
     { optionalDependency: "Premium" },
   ),
+  mapping("bedrock", Messages.src.config.schema.configFile.text0020),
   mapping("misc", Messages.src.config.schema.configFile.text0018),
   mapping("scripting", "JavaScript 脚本引擎设置"),
   mapping("debug", Messages.src.config.schema.configFile.text0019),
-  mapping(
-    "bedrock-edition-support",
-    Messages.src.config.schema.configFile.text0020,
-  ),
 ];
 
 export const CONFIG_STORAGE_TYPES = [
+  "none",
   "json",
   "sqlite",
   "h2",
@@ -165,6 +167,7 @@ export const CONFIG_STORAGE_TYPES = [
 ] as const;
 
 export const CONFIG_STORAGE_TYPE_DETAILS = {
+  none: "不保存任何数据；资源包偏好等不会持久化, 不读取其他字段",
   json: "把数据保存到插件数据目录下的 JSON 文件",
   sqlite: "内置 SQLite；单连接且不读取用户名和密码",
   h2: "嵌入式 H2；用户名缺键回退 sa",
@@ -214,6 +217,7 @@ export const CONFIG_WORKFLOW_STEP_TYPES = [
   "zip",
   "upload",
   "send_pack",
+  "generate_bedrock_pack",
 ] as const;
 
 export const CONFIG_WORKFLOW_STEP_TYPE_DETAILS = {
@@ -226,9 +230,13 @@ export const CONFIG_WORKFLOW_STEP_TYPE_DETAILS = {
   zip: "打包为最终 ZIP；可用 path、protection、store-png",
   upload: "上传 ZIP 到指定资源包；需要 pack 与 path",
   send_pack: "向在线玩家发送指定资源包；需要 pack",
+  generate_bedrock_pack:
+    "把 Java 资源包 ZIP 转换为基岩版数据文件；需要 input 与 output, 运行时需要 1.21.4+",
 } satisfies Readonly<
   Record<(typeof CONFIG_WORKFLOW_STEP_TYPES)[number], string>
 >;
+
+const WORKFLOW_STEP_TYPE_SNIPPET = `type: \${1|${CONFIG_WORKFLOW_STEP_TYPES.join(",")}|}`;
 
 export const CONFIG_PATH_MATCHER_TYPES = [
   "any_of",
@@ -313,6 +321,11 @@ const RESOURCE_PACK_FIELDS: readonly SchemaField[] = [
     Messages.src.config.schema.configFile.text0054,
   ),
   list(
+    "exclude-files",
+    "按相对路径完整匹配要排除文件的 Java 正则列表；路径用 / 分隔, 同时作用于资源包目录与合并的外部目录/ZIP",
+    { snippet: "exclude-files:\n  - '${0:assets/minecraft/textures/block/.*[.]png}'" },
+  ),
+  list(
     "exclude-file-extensions",
     Messages.src.config.schema.configFile.text0055,
   ),
@@ -392,6 +405,10 @@ const ITEM_FIELDS: readonly SchemaField[] = [
     "always-generate-model-overrides",
     Messages.src.config.schema.configFile.text0099,
   ),
+  bool(
+    "collect-legacy-custom-model-data",
+    "从合并资源包的 assets/minecraft/models/item/*.json 收集只含数字 custom_model_data 谓词的旧版 overrides, 转成 1.21.4+ 物品模型；默认配置为 true, 缺键回退 false",
+  ),
   bool("non-italic-tag", Messages.src.config.schema.configFile.text0100),
   field("default-material", Messages.src.config.schema.configFile.text0101, {
     valueProvider: "material",
@@ -407,7 +424,33 @@ const ITEM_FIELDS: readonly SchemaField[] = [
     Messages.src.config.schema.configFile.text0104,
   ),
   mapping("data-fixer-upper", Messages.src.config.schema.configFile.text0105),
+  list(
+    "global-network-processors",
+    "全局应用到发往客户端物品的网络物品处理器；priority 越小越先执行, 内置处理器为 0",
+    {
+      snippet:
+        "global-network-processors:\n  - priority: ${1:100}\n    data:\n      ${0}",
+    },
+  ),
 ];
+
+const GLOBAL_NETWORK_PROCESSOR_FIELDS: readonly SchemaField[] = [
+  number(
+    "priority",
+    "执行优先级；越小越先执行, 内置处理器为 0, 同优先级按配置顺序, 缺键回退 100",
+  ),
+  mapping(
+    "data",
+    "全局应用的物品数据处理器；只能使用支持网络发送的处理器",
+    { required: true },
+  ),
+];
+
+// item.global-network-processors[].data 只接受实现了 NetworkItemProcessor 的处理器
+// (GlobalNetworkItemProcessors.java:36-53 → ItemProcessors.collectNetworkProcessors)
+const NETWORK_ITEM_DATA_FIELDS: readonly SchemaField[] = ITEM_DATA_FIELDS.filter(
+  (candidate) => !NON_NETWORK_ITEM_PROCESSORS.has(candidate.semantic),
+);
 
 const BLOCK_FIELDS: readonly SchemaField[] = [
   number("serverside-blocks", Messages.src.config.schema.configFile.text0106),
@@ -510,7 +553,7 @@ const GUI_RECIPE_KINDS = [
 const STORAGE_FIELDS: readonly SchemaField[] = [
   enumField("type", "数据存储后端类型；修改后需要重启", CONFIG_STORAGE_TYPES, {
     valueDetails: CONFIG_STORAGE_TYPE_DETAILS,
-    snippet: "type: ${1|json,sqlite,h2,mysql,mariadb,postgresql,mongodb|}",
+    snippet: `type: \${1|${CONFIG_STORAGE_TYPES.join(",")}|}`,
   }),
   field("url", "JDBC 连接 URL；相对路径以服务器工作目录为基准", {
     snippet: 'url: "jdbc:sqlite:./plugins/CraftEngine/data.db"',
@@ -581,8 +624,7 @@ const WORKFLOW_FIELDS: readonly SchemaField[] = [
     },
   ),
   list("steps", "按顺序执行的工作流步骤；元素可以是步骤名或步骤映射", {
-    snippet:
-      "steps:\n  - type: ${1|generate,load_zip,export,packsquash,validate,optimize,zip,upload,send_pack|}\n    ${0}",
+    snippet: `steps:\n  - ${WORKFLOW_STEP_TYPE_SNIPPET}\n    \${0}`,
   }),
 ];
 
@@ -590,8 +632,7 @@ const WORKFLOW_STEP_FIELDS: readonly SchemaField[] = [
   enumField("type", "工作流步骤类型", CONFIG_WORKFLOW_STEP_TYPES, {
     required: true,
     valueDetails: CONFIG_WORKFLOW_STEP_TYPE_DETAILS,
-    snippet:
-      "type: ${1|generate,load_zip,export,packsquash,validate,optimize,zip,upload,send_pack|}",
+    snippet: WORKFLOW_STEP_TYPE_SNIPPET,
   }),
   field("description", "generate 步骤写入 pack.mcmeta 的资源包描述"),
   bool(
@@ -604,7 +645,23 @@ const WORKFLOW_STEP_FIELDS: readonly SchemaField[] = [
     "load_zip、export、zip、upload 步骤使用的 ZIP 路径；相对路径以插件数据目录为基准",
     { snippet: 'path: "./generated/resource_pack.zip"' },
   ),
-  bool("protection", "zip 步骤生成受保护的 ZIP（Premium）"),
+  bool(
+    "protection",
+    "zip 与 generate_bedrock_pack 步骤生成受保护的输出（Premium）；缺键回退 false",
+  ),
+  field(
+    "input",
+    "generate_bedrock_pack 步骤读取的 Java 资源包 ZIP；相对路径以插件数据目录为基准, 运行时必须是已存在的文件",
+    { snippet: 'input: "./generated/resource_pack.zip"' },
+  ),
+  field(
+    "output",
+    "generate_bedrock_pack 步骤写出的基岩版数据文件；必须以 .cedata 结尾且不能与 input 相同, 相对路径以插件数据目录为基准",
+    {
+      snippet:
+        'output: "../Geyser-Spigot/extensions/craftengine/data/craftengine.cedata"',
+    },
+  ),
   bool(
     "store-png",
     "zip 步骤跳过 PNG 的外层压缩；画质不变, ZIP 体积可能变大",
@@ -625,6 +682,14 @@ const WORKFLOW_STEP_FIELDS: readonly SchemaField[] = [
   ),
   number("timeout", "packsquash 步骤的超时秒数；缺键回退 1800"),
 ];
+
+// GenerateBedrockPackWorkflow.java:6-10: input 与 output 都用 getNonEmptyString 读取
+const GENERATE_BEDROCK_PACK_STEP_FIELDS: readonly SchemaField[] =
+  WORKFLOW_STEP_FIELDS.map((candidate) =>
+    candidate.label === "input" || candidate.label === "output"
+      ? { ...candidate, required: true }
+      : candidate,
+  );
 
 const STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
   ["", CONFIG_FILE_TOP_LEVEL_FIELDS],
@@ -682,13 +747,21 @@ const STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
         "fix-missing-texture",
         Messages.src.config.schema.configFile.text0125,
       ),
+      bool(
+        "fix-missing-particle-texture",
+        "用其他已解析的贴图槽位补全缺失或无法解析的 particle 贴图；缺键回退 true",
+      ),
       mapping(
         "fallback-models",
         Messages.src.config.schema.configFile.text0126,
       ),
       bool(
         "fix-model-uv-out-of-bounds",
-        "把越界的模型 UV 直接夹到 [0, 16]",
+        "把越界的模型 UV 直接夹到 [0, 16]；默认配置为 true, 缺键回退 false",
+      ),
+      bool(
+        "fix-model-display-out-of-bounds",
+        "把模型 display 的 translation 夹到 [-80, 80]、scale 夹到 [-4, 4]；默认配置为 true, 缺键回退 false",
       ),
     ],
   ],
@@ -842,6 +915,11 @@ const STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
       bool("drop", Messages.src.config.schema.configFile.text0165),
       bool("pick-up", Messages.src.config.schema.configFile.text0166),
       bool("attack", Messages.src.config.schema.configFile.text0167),
+      number(
+        "join",
+        "玩家进服后延迟多少 tick 更新背包物品；-1 禁用, 0 立即更新, 缺键回退 -1",
+      ),
+      bool("quit", "玩家退出时更新背包物品；缺键回退 false"),
     ],
   ],
   [
@@ -1027,6 +1105,420 @@ const STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
   ["image.offset_characters", OFFSET_CHARACTER_FIELDS],
 ]);
 
+// bedrock: 段 (CE 26.11 Config.java:814-855, BedrockEntitySettings / BedrockEntityDye /
+// BedrockSidebarConfig / GuiGlyphSelector)
+export const BEDROCK_MODEL_INTEGRATIONS = [
+  "disabled",
+  "display_entity",
+  "native_entity",
+] as const;
+
+const BEDROCK_MODEL_INTEGRATION_DETAILS = {
+  disabled: "不转换该插件的模型",
+  display_entity: "用展示实体完整还原 Java 版动作, 支持变速播放与暂停",
+  native_entity: "注册为基岩版原生实体；性能更好, 但表现可能与 Java 版略有差异",
+} satisfies Readonly<
+  Record<(typeof BEDROCK_MODEL_INTEGRATIONS)[number], string>
+>;
+
+export const BEDROCK_SIDEBAR_ANCHORS = [
+  "top_left",
+  "top_middle",
+  "top_right",
+  "left_middle",
+  "center",
+  "right_middle",
+  "bottom_left",
+  "bottom_middle",
+  "bottom_right",
+] as const;
+
+const bedrockIntegration = (label: string, detail: string): SchemaField =>
+  enumField(label, detail, BEDROCK_MODEL_INTEGRATIONS, {
+    valueDetails: BEDROCK_MODEL_INTEGRATION_DETAILS,
+  });
+
+const BEDROCK_STATIC_FIELDS: readonly (readonly [
+  string,
+  readonly SchemaField[],
+])[] = [
+  [
+    "bedrock",
+    [
+      bool(
+        "enable",
+        "启用基岩版支持；只在首次加载时读取, 修改后需要重启, 缺键回退 true",
+      ),
+      mapping("main-pack", "由 Java 资源包转换出的基岩版主资源包信息"),
+      mapping("player-pack", "按玩家基岩版客户端版本动态生成的资源包信息"),
+      mapping("ui", "基岩版界面贴图设置"),
+      mapping("item", "基岩版物品图标、创造物品栏与外部物品模型"),
+      mapping("font", "基岩版字体转换设置"),
+      mapping("custom-entity", "BetterModel 与 ModelEngine 模型的基岩版转换"),
+      mapping("display-entity", "物品展示实体与家具的基岩版转换"),
+      mapping("container", "基岩版容器界面布局"),
+      mapping("title", "基岩版标题与副标题面板"),
+      mapping("bossbar", "基岩版 Boss 栏设置"),
+      mapping("scoreboard", "基岩版计分板侧边栏设置"),
+      mapping(
+        "additional-identification",
+        "Geyser/Floodgate API 检测之外的基岩版玩家识别方式；API 检测始终生效",
+      ),
+    ],
+  ],
+  [
+    "bedrock.main_pack",
+    [
+      field("name", "主资源包名称；缺键回退 CraftEngine ResourcePack"),
+      field(
+        "description",
+        "主资源包描述；缺键回退 Generated from the Java resource pack",
+      ),
+    ],
+  ],
+  [
+    "bedrock.player_pack",
+    [
+      field("name", "玩家资源包名称；缺键回退 CraftEngine Player Pack"),
+      field(
+        "description",
+        "玩家资源包描述；缺键回退 Dynamically generated for your Bedrock client version",
+      ),
+    ],
+  ],
+  [
+    "bedrock.ui",
+    [bool("convert-java-textures", "转换 Java 版界面贴图；缺键回退 false")],
+  ],
+  [
+    "bedrock.item",
+    [
+      number(
+        "icon-size",
+        "生成图标的宽高像素（目前用于可染色物品）；必须 >= 1, 缺键回退 64",
+      ),
+      mapping(
+        "creative-inventory-packet",
+        "把 CraftEngine 自定义物品发送到基岩版创造物品栏",
+      ),
+      list(
+        "external",
+        "为外部物品模型注册基岩版转换, 无需定义 CraftEngine 物品",
+        {
+          snippet:
+            "external:\n  - base_item: ${1:minecraft:paper}\n    item_model: ${0}",
+        },
+      ),
+    ],
+  ],
+  [
+    "bedrock.item.creative_inventory_packet",
+    [
+      bool("enable", "启用基岩版创造物品栏数据包；缺键回退 true"),
+      bool(
+        "async",
+        "异步构建数据包；物品处理器或占位符需要主线程时设为 false, 缺键回退 true",
+      ),
+    ],
+  ],
+  [
+    "bedrock.font",
+    [
+      list(
+        "exclude",
+        "完整字体 ID 的正则列表；命中的字体（含通过引用使用时）改用基岩版原生字形, 排版仍保留 Java 字距",
+      ),
+      mapping(
+        "gui-only-glyphs",
+        "按字体 ID 选择只在 CraftEngine 容器标题与 HUD 中按原色独立绘制的位图字形",
+      ),
+      mapping(
+        "vertical-offsets",
+        "按字体 ID 设置 Boss 栏、动作栏、容器标题、标题与文本展示中的竖直偏移（Java 字体像素）",
+      ),
+    ],
+  ],
+  [
+    "bedrock.font.gui_only_glyphs",
+    [
+      field(
+        "<font>",
+        '字体 ID；值为单个或列表形式的选择器: 整数码点、单个字符、U+XXXX、0xXXXX、\\uXXXX 或闭区间 "A..B"',
+        { snippet: '"${1:minecraft:gui}": ["${0:U+E001..U+E010}"]' },
+      ),
+    ],
+  ],
+  [
+    "bedrock.font.vertical_offsets",
+    [
+      number(
+        "<font>",
+        "该字体的竖直偏移（Java 字体像素）；负值向下, 正值向上",
+        { snippet: '"${1:nameplates:shift_0}": ${0:0}' },
+      ),
+    ],
+  ],
+  [
+    "bedrock.custom_entity",
+    [
+      mapping("integrations", "BetterModel 与 ModelEngine 模型的基岩版集成方式"),
+      number(
+        "bone-visibility-check-interval",
+        "native_entity 模型的骨骼可见性检查间隔（毫秒）；向上取整到 50ms 的倍数且至少 50ms, 缺键回退 100",
+      ),
+      number(
+        "dye-max-layers",
+        "每种可染色材质的动态染色遮罩层数上限；-1 禁用动态染色, 否则必须 >= 1, 缺键回退 -1",
+      ),
+      list(
+        "prebaked-colors",
+        '精确匹配这些 RGB 颜色（十六进制）时直接使用预烘焙贴图；缺键回退 ["#FF8080"]',
+      ),
+      list(
+        "overrides",
+        "按模型 ID 覆盖集成方式与染色设置；命中时同时替换两项染色设置",
+        {
+          snippet:
+            "overrides:\n  - model: ${1:bettermodel:demon_knight}\n    mode: ${2|disabled,display_entity,native_entity|}\n    ${0}",
+        },
+      ),
+    ],
+  ],
+  [
+    "bedrock.custom_entity.integrations",
+    [
+      bedrockIntegration(
+        "bettermodel",
+        "BetterModel 模型的基岩版集成方式；缺键回退 disabled",
+      ),
+      bedrockIntegration(
+        "modelengine",
+        "ModelEngine 模型的基岩版集成方式；缺键回退 disabled",
+      ),
+    ],
+  ],
+  [
+    "bedrock.display_entity",
+    [
+      number(
+        "dye-max-layers",
+        "物品展示实体与家具上可染色材质的动态染色层数上限；-1 禁用, 否则必须 >= 1, 缺键回退 10",
+      ),
+      list("overrides", "按 Java 版 minecraft:item_model ID 覆盖动态染色层数", {
+        snippet:
+          "overrides:\n  - item_model: ${1:myserver:sofa}\n    dye_max_layers: ${0:4}",
+      }),
+      list(
+        "vanilla-items",
+        "按 Java 版模型转换给物品展示实体使用的原版物品 ID；未列出的物品使用近似的基岩版手持渲染",
+      ),
+      list(
+        "vanilla-blocks",
+        "按 Java 版模型转换给方块展示实体使用的方块状态；省略的属性匹配全部合法值, 只写方块 ID 选中全部状态",
+      ),
+    ],
+  ],
+  [
+    "bedrock.container",
+    [
+      enumField(
+        "pocket-layout",
+        "基岩版手机端容器布局；缺键回退 classic",
+        ["classic", "native"],
+        {
+          valueDetails: {
+            classic: "强制使用经典容器布局",
+            native: "使用原生双栏布局并移除图片",
+          },
+        },
+      ),
+    ],
+  ],
+  [
+    "bedrock.title",
+    [
+      number(
+        "layer",
+        "生成资源包中自定义标题面板的绘制层级；缺键回退 1",
+      ),
+      bool(
+        "force-java-layout",
+        "即使标题与副标题可用基岩版原生布局也使用 Java 布局；缺键回退 false",
+      ),
+    ],
+  ],
+  [
+    "bedrock.bossbar",
+    [
+      bool(
+        "use-java-layout",
+        "由 CraftEngine Geyser 扩展处理 Boss 栏并生成基岩版 HUD；缺键回退 true",
+      ),
+    ],
+  ],
+  [
+    "bedrock.scoreboard",
+    [
+      bool(
+        "use-java-layout",
+        "由扩展按 Java 布局渲染侧边栏, 包括没有匹配配置的侧边栏；缺键回退 true",
+      ),
+      list(
+        "profiles",
+        "按计分板匹配侧边栏并添加图片装饰与水平偏移；只应用第一个匹配的配置",
+        {
+          snippet:
+            "profiles:\n  - objective-id: ${1}\n    offset-x: ${2:0}\n    elements:\n      - id: ${3:panel}\n        texture: ${4}\n        width: ${5:160}\n        height: ${0:180}",
+        },
+      ),
+    ],
+  ],
+  [
+    "bedrock.additional_identification",
+    [
+      field(
+        "name-prefix",
+        '区分大小写的玩家名前缀, 例如 Floodgate 配置的 "!"；空字符串禁用, 缺键回退空字符串',
+      ),
+      bool(
+        "floodgate-uuid",
+        "把高 64 位为 0 的 UUID（Floodgate 格式）识别为基岩版玩家；不识别已绑定的 Java UUID, 缺键回退 false",
+      ),
+      bool(
+        "geyser-brand",
+        "把配置阶段上报客户端品牌为 Geyser 的玩家识别为基岩版；需要后端 1.20.2+, 品牌由客户端自报, 缺键回退 true",
+      ),
+    ],
+  ],
+];
+
+const BEDROCK_EXTERNAL_ITEM_FIELDS: readonly SchemaField[] = [
+  field("base_item", "物品堆使用的原版物品类型", {
+    aliases: ["base-item"],
+    required: true,
+    valueProvider: "material",
+  }),
+  field(
+    "item_model",
+    "物品的 minecraft:item_model 组件值, 不是 models 目录下的路径；物品定义及其依赖必须在合并后的 Java 资源包中",
+    { aliases: ["item-model"], required: true, valueProvider: "item-model" },
+  ),
+];
+
+const BEDROCK_CUSTOM_ENTITY_OVERRIDE_FIELDS: readonly SchemaField[] = [
+  field(
+    "model",
+    "要覆盖的模型 ID, 或非空的模型 ID 列表；同一模型不能重复覆盖",
+    { required: true },
+  ),
+  bedrockIntegration(
+    "mode",
+    "该模型的集成方式；缺省时继承模型命名空间对应插件的设置",
+  ),
+  number(
+    "dye_max_layers",
+    "动态染色遮罩层数上限；-1 禁用, 否则必须 >= 1, 缺键回退 -1",
+  ),
+  list("prebaked_colors", "预烘焙的 RGB 颜色（十六进制）；缺键回退 []"),
+];
+
+const BEDROCK_DISPLAY_OVERRIDE_FIELDS: readonly SchemaField[] = [
+  field("item_model", "Java 版 minecraft:item_model ID", {
+    aliases: ["item-model"],
+    required: true,
+    valueProvider: "item-model",
+  }),
+  number(
+    "dye_max_layers",
+    "该模型的动态染色层数上限；-1 禁用, 否则必须 >= 1",
+    { required: true },
+  ),
+];
+
+const BEDROCK_SIDEBAR_PROFILE_FIELDS: readonly SchemaField[] = [
+  field(
+    "objective-id",
+    "精确匹配计分板目标的内部 ID（不是显示标题）；与 title-contains 至少写一个",
+  ),
+  field(
+    "title-contains",
+    "区分大小写地匹配纯文本标题中的子串（不是正则）；与 objective-id 至少写一个",
+  ),
+  number("offset-x", "UI 像素水平偏移；正值向左, 负值向右, 缺键回退 0"),
+  list("elements", "侧边栏图片元素", {
+    snippet:
+      "elements:\n  - id: ${1:panel}\n    texture: ${2}\n    width: ${3:160}\n    height: ${0:180}",
+  }),
+];
+
+const BEDROCK_SIDEBAR_ELEMENT_FIELDS: readonly SchemaField[] = [
+  field(
+    "id",
+    "元素 ID；只能使用 ASCII 字母、数字、下划线和连字符, 同一配置内不能重复",
+    { required: true },
+  ),
+  field(
+    "texture",
+    "贴图 ID, 例如 myserver:sidebar/panel 对应 assets/myserver/textures/sidebar/panel.png",
+    { required: true, valueProvider: "texture" },
+  ),
+  number("width", "图片宽度；必须 >= 1", { required: true }),
+  number("height", "图片高度；必须 >= 1", { required: true }),
+  enumField(
+    "anchor",
+    "图片锚点, 与文本区域的同名锚点对齐；缺键回退 top_left",
+    BEDROCK_SIDEBAR_ANCHORS,
+  ),
+  number("x", "水平偏移；缺键回退 0"),
+  number("y", "竖直偏移；缺键回退 0"),
+  number(
+    "layer",
+    "绘制层级；文本位于第 2 层, 更低的层绘制在文本后面, 缺键回退 1",
+  ),
+];
+
+// bedrock 段里列表元素 (以及 custom-entity.overrides 的单个映射写法) 的字段;
+// 返回 undefined 表示不是这些列表, 交给静态表处理
+function bedrockListEntryFields(
+  path: readonly string[],
+): readonly SchemaField[] | undefined {
+  if (path[0] !== "bedrock") return undefined;
+  const entry = isListIndex(path.at(-1));
+  const compact = path.filter((segment) => !isListIndex(segment)).join(".");
+  switch (compact) {
+    case "bedrock.item.external":
+      return entry ? BEDROCK_EXTERNAL_ITEM_FIELDS : [];
+    case "bedrock.custom_entity.overrides":
+      // getSectionList 也接受单个映射
+      return BEDROCK_CUSTOM_ENTITY_OVERRIDE_FIELDS;
+    case "bedrock.display_entity.overrides":
+      return entry ? BEDROCK_DISPLAY_OVERRIDE_FIELDS : [];
+    case "bedrock.scoreboard.profiles":
+      return entry ? BEDROCK_SIDEBAR_PROFILE_FIELDS : [];
+    case "bedrock.scoreboard.profiles.elements":
+      return entry ? BEDROCK_SIDEBAR_ELEMENT_FIELDS : [];
+  }
+  return path.some(isListIndex) ? [] : undefined;
+}
+
+function globalNetworkProcessorFields(
+  context: SchemaContext,
+  path: readonly string[],
+): readonly SchemaField[] | undefined {
+  if (!pathStartsWith(path, ["item", "global_network_processors"]))
+    return undefined;
+  if (path.length === 2) return undefined;
+  if (!isListIndex(path[2])) return [];
+  if (path.length === 3) return GLOBAL_NETWORK_PROCESSOR_FIELDS;
+  if (path[3] !== "data") return [];
+  if (path.length === 4) return NETWORK_ITEM_DATA_FIELDS;
+  // data 里面的结构与物品 client-bound-data 相同, 交给物品 schema
+  return itemFieldsForContext({
+    ...context,
+    path: ["global-network-processors", "client_bound_data", ...path.slice(4)],
+  });
+}
+
 const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
   [
     "entity",
@@ -1177,6 +1669,14 @@ const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
     "recipe",
     [
       bool("enable", Messages.src.config.schema.configFile.text0219),
+      bool(
+        "force-sync-reload",
+        "在服务端主线程构建实际物品并注册配方；缺键回退 false",
+      ),
+      bool(
+        "reload-on-all",
+        "/ce reload all 同时重载配方；关闭后需用 /ce reload recipe, 缺键回退 true",
+      ),
       mapping(
         "disable-vanilla-recipes",
         Messages.src.config.schema.configFile.text0220,
@@ -1331,10 +1831,6 @@ const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
         ["mca", "linear", "pdc", "none"],
       ),
       list("blacklisted-worlds", "始终使用 none 存储的世界名称正则列表"),
-      bool("cache-system", Messages.src.config.schema.configFile.text0253),
-      enumField("cache-mode", "区块缓存的过期方式", ["timed", "lifecycle"]),
-      bool("async-write", "在专用 IO 线程异步写入区块数据"),
-      bool("async-read", "提前异步读取并缓存区块数据"),
       enumField(
         "compression-method",
         Messages.src.config.schema.configFile.text0254,
@@ -1436,6 +1932,10 @@ const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
       ),
       number("view-distance", Messages.src.config.schema.configFile.text0274),
       number("threads", Messages.src.config.schema.configFile.text0275),
+      number(
+        "check-interval",
+        "可见性检查间隔 tick；小于 1 按 1 处理, 缺键回退 1",
+      ),
       mapping("rate-limiting", Messages.src.config.schema.configFile.text0276),
     ],
   ],
@@ -1470,7 +1970,6 @@ const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
         Messages.src.config.schema.configFile.text0283,
       ),
       bool("hook-axiompaper", Messages.src.config.schema.configFile.text0284),
-      bool("fix-world-memory-leak", "缓解其他插件导致的世界引用泄漏"),
     ],
   ],
   [
@@ -1490,13 +1989,7 @@ const ADDITIONAL_STATIC_FIELDS = new Map<string, readonly SchemaField[]>([
       bool("print-stack-trace", Messages.src.config.schema.configFile.text0286),
     ],
   ],
-  [
-    "bedrock_edition_support",
-    [
-      bool("enable", Messages.src.config.schema.configFile.text0287),
-      field("player-prefix", Messages.src.config.schema.configFile.text0288),
-    ],
-  ],
+  ...BEDROCK_STATIC_FIELDS,
 ]);
 
 const PACK_TYPE_FIELD = enumField(
@@ -1509,6 +2002,19 @@ const PACK_TYPE_FIELD = enumField(
 const PACK_DEFAULT_FIELD = bool(
   "default",
   "把该资源包加入默认发送集合；缺键回退 true",
+);
+
+// AbstractPackManager.java:1042-1043 用 getStringList 读取, 单个字符串也接受
+const PACK_DEPENDENCIES_FIELD = list(
+  "dependencies",
+  "随该资源包一起启用的资源包 ID（含传递依赖）；禁用依赖时依赖它的资源包也会被禁用, 引用必须存在且不能成环",
+  { snippet: "dependencies: [${0}]" },
+);
+
+const PACK_CONFLICTS_FIELD = list(
+  "conflicts",
+  "互斥的资源包 ID（双向生效）；启用任一方会禁用另一方及依赖它的资源包, 依赖闭包里不能出现互斥的资源包",
+  { snippet: "conflicts: [${0}]" },
 );
 
 const HOST_ENVIRONMENT_FIELD = bool(
@@ -2089,11 +2595,25 @@ export function configFileFieldsForContext(
   const indicatorFields = damageIndicatorSchemeFields(path);
   if (indicatorFields !== undefined) return indicatorFields;
 
+  const networkProcessorFields = globalNetworkProcessorFields(context, path);
+  if (networkProcessorFields !== undefined) return networkProcessorFields;
+
+  const bedrockFields = bedrockListEntryFields(path);
+  if (bedrockFields !== undefined) return bedrockFields;
+
   if (pathStartsWith(path, ["resource_pack", "workflows"]) && path.length > 2) {
     const relative = path.slice(2);
     if (relative.length === 1) return WORKFLOW_FIELDS;
-    if (relative[1] === "steps")
-      return relative.length <= 3 ? WORKFLOW_STEP_FIELDS : [];
+    if (relative[1] === "steps") {
+      if (relative.length > 3) return [];
+      const rawType = siblingValue(context, "type");
+      const type = rawType?.startsWith("craftengine:")
+        ? rawType.slice("craftengine:".length)
+        : rawType;
+      return type === "generate_bedrock_pack"
+        ? GENERATE_BEDROCK_PACK_STEP_FIELDS
+        : WORKFLOW_STEP_FIELDS;
+    }
     return [];
   }
 
@@ -2107,6 +2627,8 @@ export function configFileFieldsForContext(
       return [
         PACK_TYPE_FIELD,
         PACK_DEFAULT_FIELD,
+        PACK_DEPENDENCIES_FIELD,
+        PACK_CONFLICTS_FIELD,
         ...(type === undefined ? [] : (PACK_TYPE_FIELDS.get(type) ?? [])),
       ];
     }

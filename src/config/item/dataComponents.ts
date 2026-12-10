@@ -33,9 +33,10 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
     kind: "scalar",
   },
   {
+    // Minecraft 26.3 起取代 swing_animation, 编解码器同为 SwingAnimation {type, duration}
     id: "minecraft:attack_animation",
-    detail: "26.3 新增的攻击动画组件",
-    kind: "opaque",
+    detail: "攻击时的挥动动画 (type: none/whack/stab, duration)",
+    kind: "mapping",
   },
   {
     id: "minecraft:attack_range",
@@ -83,6 +84,13 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
     kind: "opaque",
   },
   {
+    // Minecraft 26.4 新增: Holder<List<DispenseBehavior>>, 可写 data/<ns>/dispense_behavior 的 ID
+    // 或内联的行为列表 (每项按 type 分派)
+    id: "minecraft:dispense_behavior",
+    detail: "26.4 新增: 发射器投放该物品时的行为 (dispense_behavior ID 或内联列表)",
+    kind: "opaque",
+  },
+  {
     id: "minecraft:blocks_attacks",
     detail: Messages.src.config.item.dataComponents.text0010,
     kind: "mapping",
@@ -94,8 +102,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:brewing_fuel",
-    detail: "作为酿造燃料可提供的酿造次数",
-    kind: "scalar",
+    detail: "作为酿造燃料: {uses, speed_multiplier}, 值是数字或 context provider ID",
+    kind: "mapping",
   },
   {
     id: "minecraft:bucket_entity_data",
@@ -149,8 +157,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:compostable",
-    detail: "放入堆肥桶时的堆肥成功概率",
-    kind: "scalar",
+    detail: "放入堆肥桶时增加的堆肥层数: {layers}, 值是整数或 context_int_provider ID",
+    kind: "mapping",
   },
   {
     id: "minecraft:consumable",
@@ -169,8 +177,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:cooking_fuel",
-    detail: "作为熔炉燃料可燃烧的时间",
-    kind: "scalar",
+    detail: "作为熔炉燃料: {burn_time, speed_multiplier}, 值是数字或 context provider ID",
+    kind: "mapping",
   },
   {
     id: "minecraft:cow/sound_variant",
@@ -309,8 +317,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:interact_animation",
-    detail: "物品的交互播放动画",
-    kind: "opaque",
+    detail: "交互时的挥动动画 (type: none/whack/stab, duration)",
+    kind: "mapping",
   },
   {
     id: "minecraft:intangible_projectile",
@@ -359,7 +367,7 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:map_color",
-    detail: Messages.src.config.item.dataComponents.text0060,
+    detail: `${Messages.src.config.item.dataComponents.text0060} (Minecraft 26.3 已移除)`,
     kind: "scalar",
   },
   {
@@ -394,8 +402,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:mob_visibility",
-    detail: "该物品在生物身上的可见性",
-    kind: "opaque",
+    detail: "佩戴时对指定生物的可见度: {targeting_entity_types, visibility 0..10}",
+    kind: "mapping",
   },
   {
     id: "minecraft:mooshroom/variant",
@@ -539,7 +547,7 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:swing_animation",
-    detail: Messages.src.config.item.dataComponents.text0092,
+    detail: `${Messages.src.config.item.dataComponents.text0092} (Minecraft 26.3 已移除, 改用 attack_animation / interact_animation)`,
     kind: "mapping",
   },
   {
@@ -599,8 +607,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:villager_food",
-    detail: "作为村民食物提供的数值",
-    kind: "opaque",
+    detail: "作为村民食物: {nutrition}, 正整数",
+    kind: "mapping",
   },
   {
     id: "minecraft:villager/variant",
@@ -609,8 +617,8 @@ export const DATA_COMPONENT_DEFINITIONS: readonly DataComponentDefinition[] = [
   },
   {
     id: "minecraft:waxed",
-    detail: "标记物品或方块为已打蜡",
-    kind: "opaque",
+    detail: "标记物品或方块为已打蜡 (空对象 {})",
+    kind: "unit",
   },
   {
     id: "minecraft:weapon",
@@ -666,7 +674,58 @@ interface IntegerRange {
 
 const INTEGER_RANGES = new Map<string, IntegerRange>([
   ["minecraft:max_stack_size", { min: 1, max: 99 }],
+  // OminousBottleAmplifier.CODEC: intRange(0, 4)
+  ["minecraft:ominous_bottle_amplifier", { min: 0, max: 4 }],
 ]);
+
+// 只做网络同步、没有持久化编解码器的组件: DataComponentPatch 会拒绝
+// ("... is not a persistent component"), 不能写进物品配置
+const TRANSIENT_COMPONENTS = new Set([
+  "minecraft:additional_trade_cost",
+  "minecraft:creative_slot_lock",
+  "minecraft:map_post_processing",
+]);
+
+// 原版编解码器除了完整写法外还接受的简写形式 (withAlternative / either / compactList)
+const SHORT_FORM_ACCEPTS = new Map<string, (value: unknown) => boolean>([
+  // PotionContents: 直接写药水 ID
+  ["minecraft:potion_contents", (value) => typeof value === "string"],
+  // ResolvableProfile: 直接写玩家名
+  ["minecraft:profile", (value) => typeof value === "string"],
+  // ItemStackTemplate: 直接写物品 ID
+  ["minecraft:use_remainder", (value) => typeof value === "string"],
+  ["minecraft:sulfur_cube_content", (value) => typeof value === "string"],
+  // AdventureModePredicate: 单个方块谓词可以不包成列表
+  [
+    "minecraft:can_break",
+    (value) =>
+      typeof value === "object" && value !== null && !isUnknownArray(value),
+  ],
+  [
+    "minecraft:can_place_on",
+    (value) =>
+      typeof value === "object" && value !== null && !isUnknownArray(value),
+  ],
+  // ExtraCodecs.RGB_COLOR_CODEC: 整数或 [r, g, b] 三个 0..1 的小数
+  [
+    "minecraft:dyed_color",
+    (value) =>
+      isUnknownArray(value) &&
+      value.length === 3 &&
+      value.every(
+        (entry) => typeof entry === "number" && entry >= 0 && entry <= 1,
+      ),
+  ],
+]);
+
+// ResolvableInt / ResolvableFloat: 数字, 或 context_int_provider / context_float_provider 的 ID
+const resolvableNumber =
+  (integer: boolean) =>
+  (value: unknown): boolean =>
+    (typeof value === "number" &&
+      Number.isFinite(value) &&
+      (!integer || Number.isInteger(value))) ||
+    (typeof value === "string" && value.trim() !== "");
 
 const SCALAR_ENUMS = new Map<string, readonly string[]>([
   ["minecraft:rarity", ["common", "uncommon", "rare", "epic"]],
@@ -816,6 +875,108 @@ const COMPONENT_CONSTRAINTS = new Map<string, readonly ComponentConstraint[]>([
       },
     ],
   ],
+  ...[
+    "minecraft:attack_animation",
+    "minecraft:interact_animation",
+  ].map(
+    (id) =>
+      [
+        id,
+        [
+          {
+            path: ["type"],
+            accepts: enumValue(["none", "whack", "stab"]),
+            message: `${id}.type 只能是 none、whack、stab`,
+          },
+          {
+            // SwingAnimation: ExtraCodecs.NON_NEGATIVE_INT, 0 也合法
+            path: ["duration"],
+            accepts: numberInRange(0, undefined, true),
+            message: `${id}.duration 必须是非负整数`,
+          },
+        ],
+      ] as const,
+  ),
+  [
+    "minecraft:compostable",
+    [
+      {
+        path: ["layers"],
+        required: true,
+        accepts: resolvableNumber(true),
+        message: "minecraft:compostable.layers 必须是整数或 context_int_provider ID",
+      },
+    ],
+  ],
+  [
+    "minecraft:cooking_fuel",
+    [
+      {
+        path: ["burn_time"],
+        required: true,
+        accepts: resolvableNumber(true),
+        message:
+          "minecraft:cooking_fuel.burn_time 必须是整数或 context_int_provider ID",
+      },
+      {
+        path: ["speed_multiplier"],
+        required: true,
+        accepts: resolvableNumber(false),
+        message:
+          "minecraft:cooking_fuel.speed_multiplier 必须是数字或 context_float_provider ID",
+      },
+    ],
+  ],
+  [
+    "minecraft:brewing_fuel",
+    [
+      {
+        path: ["uses"],
+        required: true,
+        accepts: resolvableNumber(true),
+        message: "minecraft:brewing_fuel.uses 必须是整数或 context_int_provider ID",
+      },
+      {
+        path: ["speed_multiplier"],
+        required: true,
+        accepts: resolvableNumber(false),
+        message:
+          "minecraft:brewing_fuel.speed_multiplier 必须是数字或 context_float_provider ID",
+      },
+    ],
+  ],
+  [
+    "minecraft:mob_visibility",
+    [
+      {
+        path: ["targeting_entity_types"],
+        required: true,
+        accepts: (value) =>
+          (typeof value === "string" && value.trim() !== "") ||
+          (isUnknownArray(value) &&
+            value.every((entry) => typeof entry === "string")),
+        message:
+          "minecraft:mob_visibility.targeting_entity_types 必须是实体类型 ID、ID 列表或 #标签",
+      },
+      {
+        path: ["visibility"],
+        required: true,
+        accepts: numberInRange(0, 10),
+        message: "minecraft:mob_visibility.visibility 必须是 0 到 10 之间的数字",
+      },
+    ],
+  ],
+  [
+    "minecraft:villager_food",
+    [
+      {
+        path: ["nutrition"],
+        required: true,
+        accepts: numberInRange(0, undefined, true, true),
+        message: "minecraft:villager_food.nutrition 必须是正整数",
+      },
+    ],
+  ],
   [
     "minecraft:swing_animation",
     [
@@ -826,7 +987,7 @@ const COMPONENT_CONSTRAINTS = new Map<string, readonly ComponentConstraint[]>([
       },
       {
         path: ["duration"],
-        accepts: numberInRange(0, undefined, true, true),
+        accepts: numberInRange(0, undefined, true),
         message: Messages.src.config.item.dataComponents.text0127,
       },
     ],
@@ -957,6 +1118,25 @@ export function validateDataComponentValue(
   if (typeof value === "string" && /^\((?:json|snbt)\) /u.test(value))
     return [];
   const definition = DEFINITIONS_BY_ID.get(componentId);
+  if (TRANSIENT_COMPONENTS.has(componentId))
+    return [
+      {
+        path: [],
+        message: `${componentId} 是只做网络同步的临时组件, Minecraft 不允许在物品数据里设置它`,
+      },
+    ];
+  if (SHORT_FORM_ACCEPTS.get(componentId)?.(value) === true) return [];
+  if (
+    componentId === "minecraft:dyed_color" &&
+    (typeof value !== "number" || !Number.isInteger(value))
+  )
+    return [
+      {
+        path: [],
+        message:
+          "minecraft:dyed_color 必须是整数 RGB 颜色, 或 [r, g, b] 三个 0..1 的小数",
+      },
+    ];
   const mappingValue =
     typeof value === "object" && value !== null && !isUnknownArray(value);
   if (definition?.kind === "mapping" && !mappingValue) {
@@ -1278,6 +1458,20 @@ const DYE_COLORS = [
 
 const SCALAR_VALUE_FIELDS = new Map<string, SchemaField>([
   [
+    "minecraft:cushion/color",
+    field("minecraft:cushion/color", "坐垫颜色（染料色）", {
+      values: DYE_COLORS,
+    }),
+  ],
+  [
+    "minecraft:provides_pottery_pattern",
+    registry(
+      "minecraft:provides_pottery_pattern",
+      "放上饰纹陶罐时提供的图案",
+      "minecraft:decorated_pot_pattern",
+    ),
+  ],
+  [
     "minecraft:additional_trade_cost",
     number(
       "minecraft:additional_trade_cost",
@@ -1386,8 +1580,9 @@ const SCALAR_VALUE_FIELDS = new Map<string, SchemaField>([
     }),
   ],
   [
+    // RGB_COLOR_CODEC 也接受 [r, g, b] 数组, 所以不用 number 取值类型, 由 validateDataComponentValue 检查
     "minecraft:dyed_color",
-    number(
+    field(
       "minecraft:dyed_color",
       Messages.src.config.item.dataComponents.text0187,
     ),
@@ -1802,6 +1997,8 @@ const PARTIAL_COMPONENT_PREDICATES = [
   "minecraft:attribute_modifiers",
   "minecraft:trim",
   "minecraft:jukebox_playable",
+  // Minecraft 26.3+ DataComponentPredicates: VillagerTypePredicate (villager_type 的 holderSet)
+  "minecraft:villager/variant",
 ] as const;
 
 const PARTIAL_COMPONENT_PREDICATE_DETAILS: Readonly<
@@ -1827,12 +2024,14 @@ const PARTIAL_COMPONENT_PREDICATE_DETAILS: Readonly<
   "minecraft:trim": Messages.src.config.item.dataComponents.text0243,
   "minecraft:jukebox_playable":
     Messages.src.config.item.dataComponents.text0244,
+  "minecraft:villager/variant": "匹配村民类型: ID、ID 列表或 #标签",
 };
 
+// potion_contents 与 jukebox_playable 在新版里是 {potions, effects} / {song} 映射
+// (26.2 的 potion_contents 还是裸 holderSet, 两种写法的取值补全都保留)
 const SCALAR_PARTIAL_COMPONENT_PREDICATES = new Set<string>([
-  "minecraft:potion_contents",
   "minecraft:custom_data",
-  "minecraft:jukebox_playable",
+  "minecraft:villager/variant",
 ]);
 
 function partialPredicateValueField(key: string): SchemaField {
@@ -1847,6 +2046,12 @@ function partialPredicateValueField(key: string): SchemaField {
       Messages.src.config.item.dataComponents.text0247,
       Messages.src.config.item.dataComponents.text0248,
       "minecraft:jukebox_song",
+    );
+  if (key === "minecraft:villager/variant")
+    return registry(
+      "villager_type",
+      PARTIAL_COMPONENT_PREDICATE_DETAILS["minecraft:villager/variant"],
+      "minecraft:villager_type",
     );
   return field(
     Messages.src.config.item.dataComponents.text0249,
@@ -2356,6 +2561,11 @@ const ROOT_FIELDS = new Map<string, readonly SchemaField[]>([
       field("name", Messages.src.config.item.dataComponents.text0374),
       field("id", Messages.src.config.item.dataComponents.text0375),
       list("properties", Messages.src.config.item.dataComponents.text0376),
+      // PlayerSkin.Patch: 可选的皮肤覆盖
+      field("texture", "覆盖皮肤贴图 (贴图 ID)", { valueProvider: "texture" }),
+      field("cape", "覆盖披风贴图 (贴图 ID)", { valueProvider: "texture" }),
+      field("elytra", "覆盖鞘翅贴图 (贴图 ID)", { valueProvider: "texture" }),
+      field("model", "皮肤模型", { values: ["wide", "slim"] }),
     ],
   ],
   [
@@ -2372,15 +2582,18 @@ const ROOT_FIELDS = new Map<string, readonly SchemaField[]>([
       number("duration", Messages.src.config.item.dataComponents.text0379),
     ],
   ],
-  [
-    "minecraft:swing_animation",
-    [
-      field("type", Messages.src.config.item.dataComponents.text0380, {
-        values: ["none", "whack", "stab"],
-      }),
-      number("duration", Messages.src.config.item.dataComponents.text0381),
-    ],
-  ],
+  ...["minecraft:swing_animation", "minecraft:attack_animation", "minecraft:interact_animation"].map(
+    (id) =>
+      [
+        id,
+        [
+          field("type", Messages.src.config.item.dataComponents.text0380, {
+            values: ["none", "whack", "stab"],
+          }),
+          number("duration", Messages.src.config.item.dataComponents.text0381),
+        ],
+      ] as const,
+  ),
   [
     "minecraft:tooltip_display",
     [
@@ -2389,8 +2602,60 @@ const ROOT_FIELDS = new Map<string, readonly SchemaField[]>([
         "hidden_components",
         Messages.src.config.item.dataComponents.text0383,
       ),
+      // Minecraft 26.4 TooltipDisplay: optionalFieldOf("split_lines", true)
+      bool(
+        "split_lines",
+        "是否把过长的提示行按 170px 自动换行 (Minecraft 26.4 新增, 默认 true)",
+      ),
     ],
   ],
+  [
+    "minecraft:compostable",
+    [
+      field(
+        "layers",
+        "增加的堆肥层数: 整数, 或 context_int_provider ID (如 minecraft:compostable/low)",
+      ),
+    ],
+  ],
+  [
+    "minecraft:cooking_fuel",
+    [
+      field(
+        "burn_time",
+        "燃烧刻数: 整数, 或 context_int_provider ID (如 minecraft:cooking/time_boats)",
+      ),
+      field(
+        "speed_multiplier",
+        "烧炼速度倍率: 数字, 或 context_float_provider ID (如 minecraft:cooking/speed_default)",
+      ),
+    ],
+  ],
+  [
+    "minecraft:brewing_fuel",
+    [
+      field(
+        "uses",
+        "可提供的酿造次数: 整数, 或 context_int_provider ID (如 minecraft:brewing/uses_default)",
+      ),
+      field(
+        "speed_multiplier",
+        "酿造速度倍率: 数字, 或 context_float_provider ID (如 minecraft:brewing/speed_default)",
+      ),
+    ],
+  ],
+  [
+    "minecraft:mob_visibility",
+    [
+      registry(
+        "targeting_entity_types",
+        "受影响的实体类型: ID、ID 列表或 #标签",
+        "minecraft:entity_type",
+      ),
+      number("visibility", "可见度倍率, 0 到 10"),
+    ],
+  ],
+  ["minecraft:villager_food", [number("nutrition", "提供的营养值, 正整数")]],
   [
     "minecraft:trim",
     [
@@ -2546,10 +2811,11 @@ const NESTED_FIELDS = new Map<string, readonly SchemaField[]>([
   [
     "minecraft:lodestone_tracker/target",
     [
+      // GlobalPos 用的是维度 (Level) 的资源键, 不是 dimension_type
       registry(
         "dimension",
         Messages.src.config.item.dataComponents.text0419,
-        "minecraft:dimension_type",
+        "minecraft:dimension",
       ),
       field("pos", Messages.src.config.item.dataComponents.text0420),
     ],
@@ -2617,6 +2883,19 @@ const ATTRIBUTE_PREDICATE_FIELDS: readonly SchemaField[] = [
   }),
 ];
 const PARTIAL_PREDICATE_ROOT_FIELDS = new Map<string, readonly SchemaField[]>([
+  // PotionsPredicate: {potions?: holderSet(potion), effects?: CollectionPredicate<MobEffectsPredicate>}
+  [
+    "minecraft:potion_contents",
+    [
+      registry("potions", "药水 ID、ID 列表或 #标签", "minecraft:potion"),
+      mapping("effects", "药水效果集合谓词: contains / count / size"),
+    ],
+  ],
+  // JukeboxPlayablePredicate: {song?: jukebox_song 列表}
+  [
+    "minecraft:jukebox_playable",
+    [registry("song", "唱片机曲目 ID 或 ID 列表", "minecraft:jukebox_song")],
+  ],
   [
     "minecraft:damage",
     [
@@ -2819,7 +3098,14 @@ const CONSUME_EFFECT_FIELDS = new Map<string, readonly SchemaField[]>([
   ["clear_all_effects", []],
   [
     "teleport_randomly",
-    [number("diameter", Messages.src.config.item.dataComponents.text0474)],
+    [
+      number("diameter", Messages.src.config.item.dataComponents.text0474),
+      // Minecraft 26.4 TeleportRandomlyConsumeEffect: optionalFieldOf("directional_particles", true)
+      bool(
+        "directional_particles",
+        "传送粒子是否朝向移动方向 (Minecraft 26.4 新增, 默认 true)",
+      ),
+    ],
   ],
   [
     "play_sound",

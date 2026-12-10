@@ -66,8 +66,15 @@ function multipartMatches(
     return value.OR.some((entry) => multipartMatches(entry, properties));
   if (isUnknownArray(value.AND))
     return value.AND.every((entry) => multipartMatches(entry, properties));
-  return Object.entries(value).every(([name, expected]) => {
-    if (typeof expected !== "string") return false;
+  return Object.entries(value).every(([name, rawExpected]) => {
+    // 原版 KeyValueCondition 也接受 JSON 布尔值和数字, 例如 "when": {"lit": true}
+    if (
+      typeof rawExpected !== "string" &&
+      typeof rawExpected !== "boolean" &&
+      typeof rawExpected !== "number"
+    )
+      return false;
+    const expected = String(rawExpected);
     const actual = properties[name] ?? "";
     return expected.startsWith("!")
       ? !expected.slice(1).split("|").includes(actual)
@@ -80,6 +87,8 @@ function blockStateModels(
   properties: Readonly<Record<string, string>>,
 ): unknown[] {
   if (!isRecord(json)) return [];
+  // 原版 BlockModelDefinition 允许 variants 与 multipart 同时存在, 两者的模型叠加渲染
+  const result: unknown[] = [];
   if (isRecord(json.variants)) {
     const exact = Object.entries(json.variants)
       .filter(([key]) => variantMatches(key, properties))
@@ -92,10 +101,9 @@ function blockStateModels(
     const node = blockModelNode(
       isUnknownArray(application) ? application[0] : application,
     );
-    return node === undefined ? [] : [node];
+    if (node !== undefined) result.push(node);
   }
-  if (!isUnknownArray(json.multipart)) return [];
-  const result: unknown[] = [];
+  if (!isUnknownArray(json.multipart)) return result;
   for (const part of json.multipart) {
     if (!isRecord(part) || !multipartMatches(part.when, properties)) continue;
     const node = blockModelNode(

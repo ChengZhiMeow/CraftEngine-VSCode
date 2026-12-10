@@ -414,6 +414,13 @@ export function imageCompletionContext(
     return empty;
   if (generic.path.length === 1 && generic.entryId)
     return { ...empty, level: "image-field", imageId: generic.entryId };
+  // CE 26.11: images.<id>.bedrock.ui_image
+  if (
+    generic.path.length === 2 &&
+    generic.path[1] === "bedrock" &&
+    generic.entryId
+  )
+    return { ...empty, level: "image-field", imageId: generic.entryId };
   if (
     generic.path.length !== 2 ||
     generic.path[1] !== "arguments" ||

@@ -1,6 +1,7 @@
 import {
   fieldsForDiscriminator,
   itemFieldsForContext,
+  particleConfigFieldsForType,
 } from "../item/schema.js";
 import { SEAT_FIELDS } from "../block/schema.js";
 import { withTemplateSchemaFields } from "../schema/templateFields.js";
@@ -121,6 +122,10 @@ export const FURNITURE_ROOT_FIELDS: readonly SchemaField[] = [
   list("behaviors", Messages.src.config.furniture.schema.text0010, [
     "behavior",
   ]),
+  field(
+    "alias",
+    "家具别名 ID 或列表; 无命名空间时为 minecraft:. 家具物品、spawn_furniture 等按 ID 查找家具时可用别名, 但不会覆盖已有的真实家具 ID, 也不会出现在命令补全中 (CE 26.11+)",
+  ),
 ];
 
 export const FURNITURE_SETTING_FIELDS: readonly SchemaField[] = [
@@ -577,12 +582,15 @@ export const FURNITURE_BEHAVIOR_TYPES = [
   "simple_storage_furniture",
   "display_item_furniture",
   "glowing_furniture",
+  "simple_particle_furniture",
 ] as const;
 export const FURNITURE_BEHAVIOR_TYPE_DETAILS: Readonly<Record<string, string>> =
   {
     simple_storage_furniture: Messages.src.config.furniture.schema.text0140,
     display_item_furniture: Messages.src.config.furniture.schema.text0141,
     glowing_furniture: Messages.src.config.furniture.schema.text0142,
+    simple_particle_furniture:
+      "按固定间隔在家具周围生成粒子; 可按家具变体分别配置粒子发射点 (CE 26.11+)",
   };
 const BEHAVIOR_COMMON: readonly SchemaField[] = [
   field("type", Messages.src.config.furniture.schema.text0143, {
@@ -621,7 +629,78 @@ const BEHAVIOR_FIELDS = new Map<string, readonly SchemaField[]>([
       mapping("variants", Messages.src.config.furniture.schema.text0153),
     ],
   ],
+  [
+    "simple_particle_furniture",
+    [
+      numberProvider(
+        "tick_interval",
+        "所有发射点默认的发射间隔 (tick), 运行时至少为 1; 默认 10",
+        ["tick-interval"],
+      ),
+      list(
+        "particles",
+        "粒子发射点列表 (也可写单个映射); 用于没有在 variants 中单独配置的家具变体",
+      ),
+      mapping(
+        "variants",
+        "按家具变体名覆盖 particles: 变体名 -> 发射点列表; 空列表表示该变体不生成粒子",
+      ),
+    ],
+  ],
 ]);
+
+// SimpleParticleFurnitureBehaviorTemplate: 每个发射点是 ParticleConfig#fromConfig$blockEntity 加两个调度键
+const PARTICLE_EMITTER_SCHEDULE_FIELDS: readonly SchemaField[] = [
+  numberProvider(
+    "tick_delay",
+    "首次发射前等待的 tick 数 (至少为 1); 默认等于发射间隔",
+    ["tick-delay"],
+  ),
+  numberProvider(
+    "tick_interval",
+    "该发射点的发射间隔 (tick); 注意 CE 26.11 实际读取的是外层 behavior/variants 段上的 tick_interval, 写在发射点上不会生效",
+    ["tick-interval"],
+  ),
+];
+
+function particleEmitterFields(
+  particle: string | undefined,
+): readonly SchemaField[] {
+  return mergedFields(
+    particleConfigFieldsForType(particle).map((candidate) =>
+      ["x", "y", "z"].includes(candidate.label)
+        ? {
+            ...candidate,
+            detail: `相对家具原点的 ${candidate.label.toUpperCase()} 偏移 (方块), 随家具朝向旋转; 默认 0`,
+          }
+        : candidate,
+    ),
+    PARTICLE_EMITTER_SCHEDULE_FIELDS,
+  );
+}
+
+let particleEmitterNumberFields: ReadonlySet<string> | undefined;
+
+function isParticleEmitterNumberField(name: string): boolean {
+  particleEmitterNumberFields ??= new Set(
+    particleEmitterFields(undefined).flatMap((candidate) =>
+      candidate.valueProvider === "number-provider"
+        ? [candidate.label, ...candidate.aliases].map((entry) =>
+            entry.replaceAll("-", "_"),
+          )
+        : [],
+    ),
+  );
+  return particleEmitterNumberFields.has(name);
+}
+
+// simple_particle_furniture 里发射点所在的位置: particles[] 或 variants.<变体名>[]
+function isParticleEmitterPath(behaviorPath: readonly string[]): boolean {
+  return (
+    (behaviorPath.length === 1 && behaviorPath[0] === "particles") ||
+    (behaviorPath.length === 2 && behaviorPath[0] === "variants")
+  );
+}
 
 const CULLING_FIELDS: readonly SchemaField[] = [
   field("aabb", Messages.src.config.furniture.schema.text0154),
@@ -768,6 +847,19 @@ function furnitureNumberProviderFields(
   if (compact.includes("sounds") && (tail === "volume" || tail === "pitch")) {
     return numberProviderFields(context.siblingValues.get("type"));
   }
+  if (
+    (compact[0] === "behavior" || compact[0] === "behaviors") &&
+    furnitureBehaviorTypeForContext(context) === "simple_particle_furniture"
+  ) {
+    const behaviorPath = compact.slice(1);
+    if (behaviorPath.length === 1 && tail === "tick_interval")
+      return numberProviderFields(context.siblingValues.get("type"));
+    if (
+      isParticleEmitterPath(behaviorPath.slice(0, -1)) &&
+      isParticleEmitterNumberField(tail)
+    )
+      return numberProviderFields(context.siblingValues.get("type"));
+  }
   return undefined;
 }
 
@@ -853,6 +945,17 @@ export function furnitureFieldsForContext(
       const behaviorType = furnitureBehaviorTypeForContext(context);
       if ((context.ancestorTypes?.length ?? 0) > 0 && !behaviorType)
         return withTemplateSchemaFields(context.path, []);
+      if (behaviorType === "simple_particle_furniture") {
+        const behaviorPath = compact.slice(1);
+        if (isParticleEmitterPath(behaviorPath))
+          return withTemplateSchemaFields(
+            context.path,
+            particleEmitterFields(context.siblingValues.get("particle")),
+          );
+        // variants 的键是家具变体名, 由家具自身的 variants 决定; 发射点里的嵌套值没有固定字段
+        if (behaviorPath.length > 0)
+          return withTemplateSchemaFields(context.path, []);
+      }
       const behaviorVariantIndex = compact.indexOf("variants");
       if (behaviorVariantIndex >= 0) {
         if (compact.length === behaviorVariantIndex + 1)

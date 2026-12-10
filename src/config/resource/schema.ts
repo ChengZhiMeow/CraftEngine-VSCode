@@ -538,12 +538,12 @@ const ATLAS_SOURCE_FIELDS = new Map<string, readonly SchemaField[]>([
     "paletted_permutations",
     [
       list("texture", "基础贴图", ["textures"], true),
-      field("palette_key", "关键色板贴图", {
+      field("palette_key", "关键色板贴图 (Minecraft 26.3 起相对 textures/palettes/, 如 minecraft:trim_base; 旧版相对 textures/)", {
         valueProvider: "texture",
         required: true,
       }),
       field("separator", "基础贴图和 permutation 后缀分隔符"),
-      mapping("permutation", "后缀到替换色板贴图的映射", [
+      mapping("permutation", "后缀到替换色板贴图的映射 (26.3 起色板在 textures/palettes/ 下)", [
         "permutations",
       ]),
     ],
