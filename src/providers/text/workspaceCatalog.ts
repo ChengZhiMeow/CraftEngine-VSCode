@@ -15,6 +15,7 @@ import {
   languageJsonFilesFromCatalog,
   SERVER_LANGUAGE_SECTIONS,
   type LanguageCatalog,
+  type LanguageEntry,
   type ParsedLanguagePackFile,
   type RootLanguageCatalog,
 } from "../../config/text/languageCatalog.js";
@@ -162,6 +163,28 @@ export class WorkspaceTextCatalog {
       languages: (await languages).forRoot(resourcesRoot),
       globals: globals.forRoot(resourcesRoot),
     };
+  }
+
+  // 不针对某个打开的文档, 直接按当前快照给出整个工作区的翻译条目
+  public async workspaceLanguageEntries(): Promise<
+    readonly LanguageEntry[]
+  > {
+    const inputPacks = this.packs();
+    const files = [...this.index.index.parsedFiles.values()].flatMap(
+      (candidate) => {
+        const pack = packForFile(candidate.uri, inputPacks);
+        return pack ? [{ parsed: candidate, pack }] : [];
+      },
+    );
+    const [resourceJson, vanillaClient] = await Promise.all([
+      languageJsonFilesFromCatalog(this.index.index.resources),
+      this.vanillaClient,
+    ]);
+    return buildLanguageCatalog(files, {
+      resourceJson,
+      vanillaClient,
+      vanillaLocale: "zh_cn",
+    }).all();
   }
 
   // packs 只依赖不可变快照, 按代际记忆化; 未自增 generation 的快照不缓存

@@ -12,7 +12,7 @@ import {
 } from "../registry/discriminators.js";
 import { legacyKeyAccepted } from "../registry/legacyKeys.js";
 import { validateSchemaNumberProviders } from "../number-provider/validation.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import { buildFurnitureIndex } from "../furniture/parser.js";
 import { findFurnitureById } from "../furniture/model.js";
 import type { FurnitureDefinition } from "../furniture/model.js";
@@ -361,12 +361,7 @@ function registeredDiscriminator(
 }
 
 function isCraftEngineBoolean(value: unknown): boolean {
-  try {
-    craftEngineBoolean(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return tryCraftEngineBoolean(value) !== undefined;
 }
 
 function validateItemSettingValues(

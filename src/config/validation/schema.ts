@@ -1,7 +1,7 @@
 import { schemaFieldForName, semanticForField } from "../schema/types.js";
 import { isNumberProviderScalar } from "../number-provider/schema.js";
 import { legacyKeyAccepted } from "../registry/legacyKeys.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import type { ConfigurationSource } from "../model.js";
 import type { SchemaContext, SchemaField } from "../schema/types.js";
 import type {
@@ -218,12 +218,7 @@ export function schemaSourceRange(
 }
 
 export function isSchemaBoolean(value: unknown): boolean {
-  try {
-    craftEngineBoolean(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return tryCraftEngineBoolean(value) !== undefined;
 }
 
 export function finiteSchemaNumber(value: unknown): number | undefined {

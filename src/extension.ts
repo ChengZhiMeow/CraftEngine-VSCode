@@ -28,10 +28,31 @@ import {
 } from "./providers/text/display.js";
 import { WorkspaceTextCatalog } from "./providers/text/workspaceCatalog.js";
 import { CraftEngineColorProvider } from "./providers/color.js";
+import { CraftEngineSymbolService } from "./providers/symbols.js";
+import { CraftEngineUnusedDiagnostics } from "./providers/unused.js";
+import {
+  CraftEngineCodeActionProvider,
+  createPlaceholderTexture,
+} from "./providers/codeActions.js";
 import { CraftEngineSoundPreviewPanel } from "./preview/sound/panel.js";
 import { CraftEngineFurniturePreviewPanel } from "./preview/furniture/panel.js";
 import { resolveBlockStatePreviewItem } from "./preview/block/resolver.js";
 import { registerPreviewCommands } from "./commands/preview.js";
+import { CraftEngineComposePreview } from "./views/compose.js";
+import {
+  CraftEngineExpansionPreview,
+  CraftEngineTemplateParameterHover,
+} from "./views/expansion.js";
+import {
+  CraftEngineDocumentSymbolProvider,
+  CraftEngineResourceExplorer,
+  CraftEngineWorkspaceSymbolProvider,
+} from "./views/explorer.js";
+import { CraftEngineItemGallery } from "./views/gallery.js";
+import { CraftEngineLootSimulator } from "./views/loot.js";
+import { CraftEngineRecipePanel } from "./views/recipe.js";
+import { ViewSupport } from "./views/support.js";
+import { CraftEngineUsageReport } from "./views/usage.js";
 import { registerResourcesRootCommand } from "./commands/resourcesRoot.js";
 import { registerMaterialCommand } from "./commands/material.js";
 import { registerIndexCommands } from "./commands/index.js";
@@ -223,7 +244,27 @@ export async function activate(
     { language: "json", scheme: "file" },
     { language: "jsonc", scheme: "file" },
   ];
-  const codeLens = new CraftEngineCodeLensProvider(manager);
+  const symbols = new CraftEngineSymbolService(manager, textCatalogs);
+  const viewSupport = new ViewSupport(
+    manager,
+    materialIcons,
+    textCatalogs,
+    vanillaTranslations,
+    extensionVersion,
+  );
+  const resourceExplorer = new CraftEngineResourceExplorer(viewSupport);
+  const itemGallery = new CraftEngineItemGallery(viewSupport);
+  const usageReport = new CraftEngineUsageReport(viewSupport);
+  const recipePanel = new CraftEngineRecipePanel(viewSupport);
+  const lootSimulator = new CraftEngineLootSimulator(viewSupport);
+  const expansionPreview = new CraftEngineExpansionPreview(viewSupport);
+  const composePreview = new CraftEngineComposePreview(
+    viewSupport,
+    context.extensionUri,
+    vanillaAssets,
+  );
+  const unusedDiagnostics = new CraftEngineUnusedDiagnostics(manager, symbols);
+  const codeLens = new CraftEngineCodeLensProvider(manager, symbols);
   const itemIcons = new CraftEngineItemIconDecorations(manager, materialIcons);
   const documentLinks = new CraftEngineDocumentLinkProvider(
     manager,
@@ -265,6 +306,7 @@ export async function activate(
     furniturePreview,
     soundPreview,
     codeLens,
+    unusedDiagnostics,
     itemIcons,
     documentLinks,
     textFeatures,
@@ -320,6 +362,86 @@ export async function activate(
     vscode.languages.registerCodeLensProvider(
       indexedConfigurationSelector,
       codeLens,
+    ),
+    vscode.languages.registerReferenceProvider(
+      indexedConfigurationSelector,
+      symbols,
+    ),
+    vscode.languages.registerRenameProvider(
+      indexedConfigurationSelector,
+      symbols,
+    ),
+    vscode.languages.registerCodeActionsProvider(
+      yamlSelector,
+      new CraftEngineCodeActionProvider(manager, symbols),
+      {
+        providedCodeActionKinds:
+          CraftEngineCodeActionProvider.providedCodeActionKinds,
+      },
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.showReferences",
+      (argument?: { readonly uri: string; readonly offset: number }) =>
+        symbols.showReferences(argument),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.createPlaceholderTexture",
+      (argument?: { readonly path: string }) =>
+        createPlaceholderTexture(manager, argument),
+    ),
+    resourceExplorer,
+    itemGallery,
+    usageReport,
+    recipePanel,
+    lootSimulator,
+    expansionPreview,
+    composePreview,
+    vscode.languages.registerDocumentSymbolProvider(
+      yamlSelector,
+      new CraftEngineDocumentSymbolProvider(viewSupport),
+      { label: "CraftEngine" },
+    ),
+    vscode.languages.registerWorkspaceSymbolProvider(
+      new CraftEngineWorkspaceSymbolProvider(viewSupport),
+    ),
+    vscode.languages.registerHoverProvider(
+      yamlSelector,
+      new CraftEngineTemplateParameterHover(viewSupport),
+    ),
+    vscode.commands.registerCommand("craftengineYaml.openItemGallery", () =>
+      itemGallery.show(),
+    ),
+    vscode.commands.registerCommand("craftengineYaml.openUsageReport", () =>
+      usageReport.show(),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.previewRecipe",
+      (argument?: {
+        readonly uri?: string;
+        readonly offset?: number;
+        readonly itemId?: string;
+      }) => recipePanel.show(argument),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.simulateLoot",
+      (argument?: {
+        readonly uri?: string;
+        readonly offset?: number;
+        readonly key?: string;
+      }) => lootSimulator.show(argument),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.showExpandedTemplate",
+      (argument?: { readonly uri?: string; readonly offset?: number }) =>
+        expansionPreview.show(argument),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.showExpandedFile",
+      () => expansionPreview.show({ whole: true }),
+    ),
+    vscode.commands.registerCommand(
+      "craftengineYaml.composePreview",
+      (argument?: { readonly text?: string }) => composePreview.show(argument),
     ),
     ...registerPreviewCommands({
       manager,

@@ -549,6 +549,7 @@ export class CraftEngineFurniturePreviewPanel
             index.resources,
             index.generation,
             96,
+            index.blocks,
           )
         : await this.materialIcons.icon(id, 96);
       return webview.asWebviewUri(icon).toString();

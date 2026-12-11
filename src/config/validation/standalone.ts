@@ -51,7 +51,7 @@ import {
 } from "./shared.js";
 
 import { Messages } from "../../messages.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import { evaluateExpression } from "../expression/evaluator.js";
 interface StandaloneTree extends RootTree {
   readonly text: string;
@@ -126,12 +126,7 @@ function inferredConfigShape(
 }
 
 function sparrowConfigBoolean(value: unknown): boolean {
-  try {
-    craftEngineBoolean(value);
-    return true;
-  } catch {
-    return false;
-  }
+  return tryCraftEngineBoolean(value) !== undefined;
 }
 
 function sparrowConfigNumber(value: unknown): number | undefined {

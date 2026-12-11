@@ -28,6 +28,7 @@ const webviewOptions = {
     "item-preview": "src/render/item/preview.ts",
     "sound-preview": "src/render/sound/preview.ts",
     "furniture-preview": "src/render/furniture/preview.ts",
+    "compose-preview": "src/render/compose/preview.ts",
   },
   bundle: true,
   outdir: "target/dist",

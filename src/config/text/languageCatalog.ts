@@ -355,6 +355,11 @@ export class LanguageCatalog {
       this.roots.set(root, values.sort(entryOrder));
   }
 
+  // 全部根目录的条目 (含原版回退项), 供工作区级的引用索引使用
+  public all(): readonly LanguageEntry[] {
+    return this.entries;
+  }
+
   public forRoot(resourcesRoot?: string): RootLanguageCatalog {
     return new RootLanguageCatalog(
       resourcesRoot === undefined

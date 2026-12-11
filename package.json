@@ -2,7 +2,7 @@
   "name": "craftengine-yaml",
   "displayName": "CraftEngine",
   "description": "橙汁喵开发的 CraftEngine 配置预览引擎",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "ChengZhiMeow",
   "publisher": "ChengZhiMeow",
   "license": "MIT",
@@ -37,7 +37,8 @@
     "onWebviewPanel:craftengineYaml.preview",
     "onWebviewPanel:craftengineYaml.itemPreview",
     "onWebviewPanel:craftengineYaml.furniturePreview",
-    "onWebviewPanel:craftengineYaml.soundPreview"
+    "onWebviewPanel:craftengineYaml.soundPreview",
+    "onView:craftengineYaml.resources"
   ],
   "extensionKind": [
     "workspace"
@@ -99,6 +100,66 @@
         "title": "重建配置索引",
         "category": "CraftEngine",
         "icon": "$(refresh)"
+      },
+      {
+        "command": "craftengineYaml.openItemGallery",
+        "title": "打开物品图鉴",
+        "category": "CraftEngine",
+        "icon": "$(library)"
+      },
+      {
+        "command": "craftengineYaml.openUsageReport",
+        "title": "打开占用分析",
+        "category": "CraftEngine",
+        "icon": "$(graph)"
+      },
+      {
+        "command": "craftengineYaml.previewRecipe",
+        "title": "预览配方",
+        "category": "CraftEngine"
+      },
+      {
+        "command": "craftengineYaml.simulateLoot",
+        "title": "模拟战利品表",
+        "category": "CraftEngine"
+      },
+      {
+        "command": "craftengineYaml.showExpandedTemplate",
+        "title": "查看光标处条目的模板展开结果",
+        "category": "CraftEngine"
+      },
+      {
+        "command": "craftengineYaml.showExpandedFile",
+        "title": "查看整个文件的模板展开结果",
+        "category": "CraftEngine"
+      },
+      {
+        "command": "craftengineYaml.composePreview",
+        "title": "GUI / 聊天栏合成预览",
+        "category": "CraftEngine"
+      },
+      {
+        "command": "craftengineYaml.resources.filter",
+        "title": "筛选资源",
+        "category": "CraftEngine",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "craftengineYaml.resources.clearFilter",
+        "title": "清除筛选",
+        "category": "CraftEngine",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "craftengineYaml.resources.refresh",
+        "title": "刷新资源列表",
+        "category": "CraftEngine",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "craftengineYaml.resources.copyId",
+        "title": "复制 ID",
+        "category": "CraftEngine"
       }
     ],
     "menus": {
@@ -112,6 +173,16 @@
           "command": "craftengineYaml.rebuildIndex",
           "when": "editorLangId == yaml",
           "group": "navigation@30"
+        },
+        {
+          "command": "craftengineYaml.showExpandedTemplate",
+          "when": "editorLangId == yaml && resourceScheme == file",
+          "group": "navigation@21"
+        },
+        {
+          "command": "craftengineYaml.composePreview",
+          "when": "editorLangId == yaml && resourceScheme == file",
+          "group": "navigation@22"
         }
       ],
       "editor/title": [
@@ -119,6 +190,50 @@
           "command": "craftengineYaml.rebuildIndex",
           "when": "editorLangId == yaml",
           "group": "navigation@30"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "craftengineYaml.resources.filter",
+          "when": "view == craftengineYaml.resources",
+          "group": "navigation@10"
+        },
+        {
+          "command": "craftengineYaml.resources.clearFilter",
+          "when": "view == craftengineYaml.resources && craftengineYaml.resourcesFiltered",
+          "group": "navigation@20"
+        },
+        {
+          "command": "craftengineYaml.openItemGallery",
+          "when": "view == craftengineYaml.resources",
+          "group": "navigation@30"
+        },
+        {
+          "command": "craftengineYaml.openUsageReport",
+          "when": "view == craftengineYaml.resources",
+          "group": "navigation@40"
+        },
+        {
+          "command": "craftengineYaml.resources.refresh",
+          "when": "view == craftengineYaml.resources",
+          "group": "navigation@50"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "craftengineYaml.resources.copyId",
+          "when": "view == craftengineYaml.resources && viewItem =~ /^entry\\./",
+          "group": "1_copy"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "craftengineYaml.resources.copyId",
+          "when": "false"
+        },
+        {
+          "command": "craftengineYaml.resources.clearFilter",
+          "when": "craftengineYaml.resourcesFiltered"
         }
       ]
     },
@@ -150,6 +265,40 @@
           "default": false,
           "scope": "resource",
           "description": "包含停用包和非活跃子包的校验诊断；运行时 ID 冲突仍只计算活跃项。"
+        },
+        "craftengineYaml.references.showCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "在被引用的定义上方显示「N 处引用」，单击查看工作区里的全部引用位置。"
+        },
+        "craftengineYaml.diagnostics.unusedDefinitions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "template",
+              "image",
+              "sound",
+              "translation",
+              "lang"
+            ],
+            "enumDescriptions": [
+              "没有被任何条目调用的模板。",
+              "没有被 <image:...>、表情或其他图片引用的图片。",
+              "没有被任何配置引用的自定义音效事件（覆盖原版的音效不算）。",
+              "没有被 <i18n:...> / <l10n:...> 引用的服务端翻译键；CraftEngine 自带的翻译键多由插件代码直接读取，默认不检查。",
+              "没有被 <lang:...> 引用的客户端翻译键；客户端会隐式使用部分翻译键，默认不检查。"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "template",
+            "image",
+            "sound"
+          ],
+          "scope": "resource",
+          "description": "把工作区里没有被引用的定义标灰提示。只统计工作区内的引用，被其他插件配置或指令使用的 ID 也会被标灰；留空数组可完全关闭。"
         },
         "craftengineYaml.diagnostics.unknownExtensionSyntax": {
           "type": "string",
@@ -236,7 +385,32 @@
           "description": "显示语言缺失并回退源语言时的边框颜色（CSS 颜色）。"
         }
       }
-    }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "craftengine",
+          "title": "CraftEngine",
+          "icon": "resources/icons/craftengine.svg"
+        }
+      ]
+    },
+    "views": {
+      "craftengine": [
+        {
+          "id": "craftengineYaml.resources",
+          "name": "资源浏览器",
+          "icon": "resources/icons/craftengine.svg",
+          "contextualTitle": "CraftEngine"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "craftengineYaml.resources",
+        "contents": "还没有索引到 CraftEngine 配置。\n[绑定 resources 目录](command:craftengineYaml.bindResourcesRoot)\n[重建索引](command:craftengineYaml.rebuildIndex)"
+      }
+    ]
   },
   "scripts": {
     "compile": "node ./esbuild.mjs",

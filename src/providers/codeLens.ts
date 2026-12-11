@@ -1,7 +1,10 @@
+import { lootSources } from "../views/loot.js";
 import * as vscode from "vscode";
 
 import type { CraftEngineWorkspaceIndex } from "../workspace/index.js";
 import { rangeAt } from "../util/vscode/range.js";
+import { symbolGroupFor } from "../references/symbols.js";
+import type { CraftEngineSymbolService } from "./symbols.js";
 import {
   editableMaterialRange,
   furnitureArgument,
@@ -23,20 +26,129 @@ export class CraftEngineCodeLensProvider
 
   public constructor(
     private readonly workspaceIndex: CraftEngineWorkspaceIndex,
+    private readonly symbols?: CraftEngineSymbolService,
   ) {}
 
   public refresh(): void {
     this.emitter.fire();
   }
 
+  // 预览按钮直接返回, 不等引用索引: 引用索引覆盖整个工作区, 每次编辑都要重建,
+  // 以前等它建好才返回, 建得慢或出错时预览按钮也跟着消失.
   public provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
-    if (
-      !vscode.workspace
-        .getConfiguration("craftengineYaml", document.uri)
-        .get<boolean>("preview.showInlineButton", true)
-    )
-      return [];
+    const configuration = vscode.workspace.getConfiguration(
+      "craftengineYaml",
+      document.uri,
+    );
     const lenses: vscode.CodeLens[] = [];
+    if (configuration.get<boolean>("preview.showInlineButton", true)) {
+      try {
+        lenses.push(...this.previewLenses(document));
+      } catch (error) {
+        console.error("[CraftEngine] 预览按钮生成失败", error);
+      }
+    }
+    if (configuration.get<boolean>("references.showCodeLens", true)) {
+      try {
+        lenses.push(...this.referenceLenses(document));
+      } catch (error) {
+        console.error("[CraftEngine] 引用计数生成失败", error);
+      }
+    }
+    return lenses;
+  }
+
+  private waitingForSymbols = false;
+
+  // 每个定义上方显示工作区内的引用数量; 没有引用的定义不显示, 由未使用诊断负责提示.
+  // 索引还没建好时先不显示, 建好后刷新一次.
+  private referenceLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    if (!this.symbols) return [];
+    const index = this.symbols.readyIndex();
+    if (!index) {
+      if (!this.waitingForSymbols) {
+        this.waitingForSymbols = true;
+        this.symbols.index().then(
+          () => {
+            this.waitingForSymbols = false;
+            this.emitter.fire();
+          },
+          (error: unknown) => {
+            this.waitingForSymbols = false;
+            console.error("[CraftEngine] 引用索引构建失败", error);
+          },
+        );
+      }
+      return [];
+    }
+    const lenses: vscode.CodeLens[] = [];
+    const seen = new Set<string>();
+    for (const site of index.byUri.get(document.uri.toString()) ?? []) {
+      if (site.role !== "definition") continue;
+      const key = `${site.kind}:${site.range.start}:${site.range.end}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const references = symbolGroupFor(index, site)?.references ?? [];
+      const count = new Set(
+        references.map(
+          (reference) =>
+            `${reference.uri}:${reference.range.start}:${reference.range.end}`,
+        ),
+      ).size;
+      if (count === 0) continue;
+      lenses.push(
+        new vscode.CodeLens(rangeAt(document, site.range), {
+          command: "craftengineYaml.showReferences",
+          title: Messages.src.providers.refactor.referenceLens(count),
+          tooltip: Messages.src.providers.refactor.referenceLensTooltip,
+          arguments: [
+            { uri: document.uri.toString(), offset: site.range.start },
+          ],
+        }),
+      );
+    }
+    return lenses;
+  }
+
+  private previewLenses(document: vscode.TextDocument): vscode.CodeLens[] {
+    const lenses: vscode.CodeLens[] = [];
+    const toolRanges = new Set<string>();
+    for (const recipe of this.workspaceIndex.genericResourcesInDocument(
+      document,
+      "recipe",
+    )) {
+      const key = `recipe:${recipe.source.idRange.start}`;
+      if (toolRanges.has(key)) continue;
+      toolRanges.add(key);
+      lenses.push(
+        new vscode.CodeLens(rangeAt(document, recipe.source.idRange), {
+          command: "craftengineYaml.previewRecipe",
+          title: Messages.src.providers.codeLens.recipe,
+          tooltip: Messages.src.providers.codeLens.recipeTooltip,
+          arguments: [
+            { uri: recipe.source.uri, offset: recipe.source.idRange.start },
+          ],
+        }),
+      );
+    }
+    const documentUri = document.uri.toString();
+    for (const loot of lootSources(this.workspaceIndex.index)) {
+      if (loot.uri !== documentUri) continue;
+      const key = `loot:${loot.offset}`;
+      if (toolRanges.has(key)) continue;
+      toolRanges.add(key);
+      lenses.push(
+        new vscode.CodeLens(
+          rangeAt(document, { start: loot.offset, end: loot.offset }),
+          {
+            command: "craftengineYaml.simulateLoot",
+            title: Messages.src.providers.codeLens.loot,
+            tooltip: Messages.src.providers.codeLens.lootTooltip,
+            arguments: [{ uri: loot.uri, key: loot.key }],
+          },
+        ),
+      );
+    }
     for (const images of groupedDefinitions(this.workspaceIndex, document)) {
       const first = images[0];
       if (!first) continue;

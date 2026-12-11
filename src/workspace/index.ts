@@ -77,7 +77,10 @@ import {
   type BlueprintReference,
   type ScriptReference,
 } from "../references/blueprintScript.js";
-import { publishWorkspaceDiagnostics } from "./diagnosticsPublisher.js";
+import {
+  publishWorkspaceDiagnostics,
+  resetPublishedDiagnostics,
+} from "./diagnosticsPublisher.js";
 import { RebuildCoordinator } from "./rebuildCoordinator.js";
 import {
   buildWorkspaceSnapshot,
@@ -216,7 +219,8 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
           event.document.languageId === "yaml" ||
           event.document.languageId === "json"
         )
-          this.scheduleRebuild(90);
+          // 全量重建要一两秒, 连续输入时等停顿再建, 不要每敲几个字就建一次
+          this.scheduleRebuild(300);
       }),
       vscode.workspace.onDidOpenTextDocument((document) => {
         if (document.languageId === "json") this.resourceFilesDirty = true;
@@ -326,7 +330,7 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
       };
       this.current = emptyWorkspaceSnapshot();
       this.currentGlobalVariables = undefined;
-      this.diagnostics.clear();
+      resetPublishedDiagnostics(this.diagnostics);
       this.emitter.fire(this.current);
     });
   }

@@ -872,6 +872,58 @@ function createContext(
   return context;
 }
 
+// section.ranges 里的路径按字典序排好, 前缀查询用二分定位, 避免每个条目都扫一遍整个 section
+// (大文件里条目数 x 路径数是平方级, 全量重建时这里曾占掉十几秒)
+interface SortedPaths {
+  readonly size: number;
+  readonly paths: readonly string[];
+  readonly order: ReadonlyMap<string, number>;
+}
+const sortedPathCache = new WeakMap<ReadonlyMap<string, TextRange>, SortedPaths>();
+
+function sortedPaths(ranges: ReadonlyMap<string, TextRange>): SortedPaths {
+  const cached = sortedPathCache.get(ranges);
+  if (cached && cached.size === ranges.size) return cached;
+  const order = new Map<string, number>();
+  let position = 0;
+  for (const path of ranges.keys()) order.set(path, position++);
+  const paths = [...order.keys()].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  );
+  const created = { size: ranges.size, paths, order };
+  sortedPathCache.set(ranges, created);
+  return created;
+}
+
+// 以 prefix 开头的全部路径, 保持原 Map 的插入顺序
+function pathsUnder(
+  ranges: ReadonlyMap<string, TextRange>,
+  prefix: string,
+): [string, TextRange][] {
+  const { paths, order } = sortedPaths(ranges);
+  let low = 0;
+  let high = paths.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((paths[middle] as string) < prefix) low = middle + 1;
+    else high = middle;
+  }
+  const found: string[] = [];
+  for (let index = low; index < paths.length; index++) {
+    const path = paths[index] as string;
+    if (!path.startsWith(prefix)) break;
+    found.push(path);
+  }
+  if (found.length > 1)
+    found.sort((left, right) => (order.get(left) ?? 0) - (order.get(right) ?? 0));
+  const result: [string, TextRange][] = [];
+  for (const path of found) {
+    const range = ranges.get(path);
+    if (range) result.push([path, range]);
+  }
+  return result;
+}
+
 function sourceFor(
   file: ParsedPackFile,
   section: ParsedSection,
@@ -882,14 +934,10 @@ function sourceFor(
   const entryRange = section.ranges.values.get(rawId) ?? section.valueRange;
   const fieldKeyRanges = new Map<string, TextRange>();
   const fieldValueRanges = new Map<string, TextRange>();
-  for (const [path, range] of section.ranges.keys) {
-    if (path.startsWith(`${rawId}.`))
-      fieldKeyRanges.set(path.slice(rawId.length + 1), range);
-  }
-  for (const [path, range] of section.ranges.values) {
-    if (path.startsWith(`${rawId}.`))
-      fieldValueRanges.set(path.slice(rawId.length + 1), range);
-  }
+  for (const [path, range] of pathsUnder(section.ranges.keys, `${rawId}.`))
+    fieldKeyRanges.set(path.slice(rawId.length + 1), range);
+  for (const [path, range] of pathsUnder(section.ranges.values, `${rawId}.`))
+    fieldValueRanges.set(path.slice(rawId.length + 1), range);
   return {
     uri: file.parsed.uri,
     idRange: keyRange,
@@ -907,16 +955,17 @@ function factoryInstanceSource(
   section: ParsedSection,
   instancePath: string,
 ): ConfigurationSource {
-  const keyEntries = [...section.ranges.keys]
-    .filter(
-      ([path]) => path === instancePath || path.startsWith(`${instancePath}.`),
-    )
-    .sort((left, right) => left[1].start - right[1].start);
-  const valueEntries = [...section.ranges.values]
-    .filter(
-      ([path]) => path === instancePath || path.startsWith(`${instancePath}.`),
-    )
-    .sort((left, right) => left[1].start - right[1].start);
+  const under = (
+    ranges: ReadonlyMap<string, TextRange>,
+  ): [string, TextRange][] => {
+    const exact = ranges.get(instancePath);
+    return [
+      ...(exact ? [[instancePath, exact] as [string, TextRange]] : []),
+      ...pathsUnder(ranges, `${instancePath}.`),
+    ].sort((left, right) => left[1].start - right[1].start);
+  };
+  const keyEntries = under(section.ranges.keys);
+  const valueEntries = under(section.ranges.values);
   const exactKey = section.ranges.keys.get(instancePath);
   const exactValue = section.ranges.values.get(instancePath);
   const idRange = exactKey ?? keyEntries[0]?.[1] ?? section.keyRange;
@@ -974,14 +1023,10 @@ function factoryBlueprintSource(
     section.valueRange;
   const fieldKeyRanges = new Map<string, TextRange>();
   const fieldValueRanges = new Map<string, TextRange>();
-  for (const [path, range] of section.ranges.keys) {
-    if (path.startsWith(`${root}.`))
-      fieldKeyRanges.set(path.slice(root.length + 1), range);
-  }
-  for (const [path, range] of section.ranges.values) {
-    if (path.startsWith(`${root}.`))
-      fieldValueRanges.set(path.slice(root.length + 1), range);
-  }
+  for (const [path, range] of pathsUnder(section.ranges.keys, `${root}.`))
+    fieldKeyRanges.set(path.slice(root.length + 1), range);
+  for (const [path, range] of pathsUnder(section.ranges.values, `${root}.`))
+    fieldValueRanges.set(path.slice(root.length + 1), range);
   return {
     uri: file.parsed.uri,
     idRange: keyRange,
@@ -1104,7 +1149,31 @@ export function configurationTemplatesForPack(
   return [...effective.values()];
 }
 
+// 可见模板只取决于 resources 根、是否启用和 (未启用时) 配置根, 同一次展开里按这三项缓存,
+// 不必每个文件都把整个模板目录过滤一遍
+const templateDirectoryCache = new WeakMap<
+  TemplateCatalog,
+  Map<string, ReadonlyMap<string, TemplateDefinition>>
+>();
+
 function templateDirectoryForOwner(
+  catalog: TemplateCatalog,
+  owner: PackSource,
+): ReadonlyMap<string, TemplateDefinition> {
+  let byScope = templateDirectoryCache.get(catalog);
+  if (!byScope) {
+    byScope = new Map();
+    templateDirectoryCache.set(catalog, byScope);
+  }
+  const scope = templateDefinitionScope(owner);
+  const cached = byScope.get(scope);
+  if (cached) return cached;
+  const visible = buildTemplateDirectory(catalog, owner);
+  byScope.set(scope, visible);
+  return visible;
+}
+
+function buildTemplateDirectory(
   catalog: TemplateCatalog,
   owner: PackSource,
 ): ReadonlyMap<string, TemplateDefinition> {

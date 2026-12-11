@@ -20,49 +20,35 @@ function javaByteValue(value: number): number {
 }
 
   // 数字布尔值要先缩成 byte, 直接看原数值会得到不同结果
-export function craftEngineBoolean(value: unknown): boolean {
+const TRUE_WORDS = new Set([
+  "1", "true", "True", "TRUE", "yes", "YES", "Yes", "on", "ON", "On",
+]);
+const FALSE_WORDS = new Set([
+  "0", "false", "False", "FALSE", "no", "NO", "No", "off", "OFF", "Off",
+]);
+
+// 不抛异常的版本: 不是合法布尔值时返回 undefined.
+// 校验里大量用它判断类型, 用异常判断时每次都要构造带本地化消息的 Error, 很慢.
+export function tryCraftEngineBoolean(value: unknown): boolean | undefined {
   if (typeof value === "boolean") return value;
   if (typeof value === "number") {
     const byteValue = javaByteValue(value);
-    switch (byteValue) {
-      case 0:
-        return false;
-      case 1:
-        return true;
-      default:
-        if (byteValue > 0) return true;
-        throw new Error(
-          Messages.src.config.parsing.packMetadata.text0001(value),
-        );
-    }
+    if (byteValue === 0) return false;
+    return byteValue > 0 ? true : undefined;
   }
   // CraftEngine 只接受固定的这几种大小写写法, 不做法式忽略大小写
   if (typeof value === "string") {
-    switch (value) {
-      case "1":
-      case "true":
-      case "True":
-      case "TRUE":
-      case "yes":
-      case "YES":
-      case "Yes":
-      case "on":
-      case "ON":
-      case "On":
-        return true;
-      case "0":
-      case "false":
-      case "False":
-      case "FALSE":
-      case "no":
-      case "NO":
-      case "No":
-      case "off":
-      case "OFF":
-      case "Off":
-        return false;
-    }
+    if (TRUE_WORDS.has(value)) return true;
+    if (FALSE_WORDS.has(value)) return false;
   }
+  return undefined;
+}
+
+export function craftEngineBoolean(value: unknown): boolean {
+  const parsed = tryCraftEngineBoolean(value);
+  if (parsed !== undefined) return parsed;
+  if (typeof value === "number")
+    throw new Error(Messages.src.config.parsing.packMetadata.text0001(value));
   throw new Error(Messages.src.config.parsing.packMetadata.text0002(value));
 }
 

@@ -5005,7 +5005,66 @@ ${targetSelector}<h2>${eventId}</h2><p>${subtitle}</p><p class="muted">${sourceL
       },
     },
     providers: {
+      refactor: {
+        kinds: {
+          image: "图片",
+          item: "物品",
+          block: "方块",
+          furniture: "家具",
+          loot: "战利品表",
+          equipment: "装备",
+          "jukebox-song": "唱片机歌曲",
+          "sound-event": "音效事件",
+          recipe: "配方",
+          category: "分类",
+          emoji: "表情",
+          painting: "画",
+          "configured-feature": "已配置地物",
+          "placed-feature": "已放置地物",
+          advancement: "进度",
+          entity: "实体",
+          attribute: "自定义属性",
+          "attribute-operation": "属性运算",
+          "equipment-set": "装备套装",
+          atlas: "Atlas",
+          template: "模板",
+          language: "客户端翻译键",
+          "server-language": "服务端翻译键",
+        },
+        referenceLens: (count: number) => `$(references)\u00a0${count} 处引用`,
+        referenceLensTooltip: "查看整个工作区里引用这个 ID 的位置",
+        noSymbol: "光标处不是可重命名的 CraftEngine ID",
+        noDefinition: (kind: string, id: string) =>
+          `${kind} ${id} 不是在当前工作区里定义的, 无法重命名`,
+        readonlyDefinition: (kind: string, id: string) =>
+          `${kind} ${id} 定义在 ZIP 资源包或资源包 JSON 里, 无法重命名`,
+        generatedDefinition: (kind: string, id: string) =>
+          `${kind} ${id} 的 ID 由模板或工厂拼接生成, 源码里没有完整的 ID 可以改写`,
+        invalidIdentifier: (value: string) =>
+          `"${value}" 不是合法的 ID: 只能使用小写字母、数字和 _ . - /, 形如 namespace:path`,
+        invalidLanguageKey: (value: string) =>
+          `"${value}" 不是合法的翻译键: 不能为空, 也不能包含空白、引号、冒号或尖括号`,
+        unchanged: "新名称与原名称相同",
+        conflict: (kind: string, id: string) =>
+          `${kind} ${id} 已经存在, 重命名会造成 ID 冲突`,
+        skipped: (count: number) =>
+          `重命名已完成, 但有 ${count} 处引用未改写（位于只读资源包, 或其 ID 由模板参数拼接而成）, 请手动检查`,
+        unused: (kind: string, id: string) =>
+          `${kind} ${id} 在工作区里没有被引用`,
+        didYouMean: (id: string) => `改为 ${id}`,
+        createTranslation: (key: string, count: number) =>
+          `在 ${count} 个语言文件里创建翻译键 ${key}`,
+        renameLegacyKey: (from: string, to: string) =>
+          `把旧键 ${from} 改为 ${to}`,
+        createTexture: (file: string) => `创建占位贴图 ${file}`,
+        textureCreated: (file: string) => `已创建占位贴图: ${file}`,
+        textureExists: (file: string) => `贴图已存在: ${file}`,
+      },
       codeLens: {
+        recipe: "$(beaker)\u00a0预览配方",
+        recipeTooltip: "按工作台、熔炉、锻造台等原版界面的样子预览这个配方",
+        loot: "$(gift)\u00a0模拟掉落",
+        lootTooltip: "模拟这张战利品表, 统计每种掉落物的概率与期望数量",
         text0001: (count: number) =>
           `$(preview)\u00a0打开图片预览（${count} 个）`,
         text0002: "$(preview)\u00a0打开图片预览",

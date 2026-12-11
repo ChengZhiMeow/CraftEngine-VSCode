@@ -5,7 +5,9 @@ import path from "node:path";
 import { PNG } from "pngjs";
 import * as vscode from "vscode";
 
+import type { BlockDefinition } from "../../config/block/model.js";
 import type { ItemDefinition } from "../../config/item/model.js";
+import { collectBlockGeneratedModels } from "../../resources/blockGeneration.js";
 import type { VanillaAssetStore } from "../../minecraft/assets/store.js";
 import type {
   ResourceFile,
@@ -36,6 +38,14 @@ interface WorkspaceIconSource {
   readonly key: string;
   readonly item: ItemDefinition;
   readonly resources: ResourceFileCatalog;
+  // CraftEngine 由方块 state 的 texture(s) / model.generation 生成、磁盘上不存在的模型
+  readonly generatedModels?: ReadonlyMap<string, unknown>;
+}
+
+function generatedModelSource(
+  generatedModels: ReadonlyMap<string, unknown> | undefined,
+): { readonly generatedModels?: ReadonlyMap<string, unknown> } {
+  return generatedModels ? { generatedModels } : {};
 }
 
 interface MergedModel {
@@ -961,11 +971,44 @@ export class MaterialIconService {
     return `vscode-file://vscode-app/${logicalPath}`;
   }
 
+  private generatedModelCache:
+    | {
+        readonly blocks: readonly BlockDefinition[];
+        readonly byScope: Map<string, ReadonlyMap<string, unknown>>;
+      }
+    | undefined;
+
+  // 与物品预览一致: 同一 resources 根、同为启用或未启用的方块生成的模型都可用
+  private generatedModelsFor(
+    item: ItemDefinition,
+    blocks: readonly BlockDefinition[] | undefined,
+  ): ReadonlyMap<string, unknown> | undefined {
+    if (!blocks || blocks.length === 0) return undefined;
+    if (this.generatedModelCache?.blocks !== blocks)
+      this.generatedModelCache = { blocks, byScope: new Map() };
+    const root = canonicalPath(item.source.pack.resourcesRoot);
+    const scope = `${root}\u0000${item.source.pack.active}`;
+    let generated = this.generatedModelCache.byScope.get(scope);
+    if (!generated) {
+      const models = new Map<string, unknown>();
+      for (const block of blocks)
+        if (
+          canonicalPath(block.source.pack.resourcesRoot) === root &&
+          block.source.pack.active === item.source.pack.active
+        )
+          collectBlockGeneratedModels(block.raw, models);
+      generated = models;
+      this.generatedModelCache.byScope.set(scope, generated);
+    }
+    return generated;
+  }
+
   public async iconForItem(
     item: ItemDefinition,
     resources: ResourceFileCatalog,
     generation: number,
     size = ICON_SIZE,
+    blocks?: readonly BlockDefinition[],
   ): Promise<vscode.Uri> {
     const normalizedSize = Math.max(8, Math.round(size));
     if (
@@ -992,7 +1035,7 @@ export class MaterialIconService {
     if (cached) return cached;
     const icon =
       (await this.resolveWorkspaceIcon(
-        { key, item, resources },
+        { key, item, resources, ...generatedModelSource(this.generatedModelsFor(item, blocks)) },
         digest,
         normalizedSize,
       )) ?? (await this.missingIcon(normalizedSize));
@@ -1989,8 +2032,16 @@ export class MaterialIconService {
           [...stack, id].join(" -> "),
         ),
       );
-    const filePath = await this.resourcePath(id, "model", source);
-    const own: unknown = JSON.parse(await fs.readFile(filePath, "utf8"));
+    const generated = source?.generatedModels?.get(id);
+    const own: unknown =
+      generated !== undefined
+        ? generated
+        : JSON.parse(
+            await fs.readFile(
+              await this.resourcePath(id, "model", source),
+              "utf8",
+            ),
+          );
     if (!isRecord(own))
       throw new Error(Messages.src.preview.item.materialIcons.text0002(id));
     const parentId = typeof own.parent === "string" ? own.parent : undefined;

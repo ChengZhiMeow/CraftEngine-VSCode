@@ -33,20 +33,60 @@ async function documentForUri(
   }
 }
 
+// 每个文件上一次发布的诊断签名. 每次编辑都会全量重建索引, 以前每次都先清空再把所有文件重新发布一遍
+// (还要逐个打开文档换算位置); 现在只重新发布内容有变化的文件.
+const publishedSignatures = new WeakMap<
+  vscode.DiagnosticCollection,
+  Map<string, string>
+>();
+
+// 外部清空诊断集合后必须调用, 否则下次只会发布有变化的文件
+export function resetPublishedDiagnostics(
+  collection: vscode.DiagnosticCollection,
+): void {
+  publishedSignatures.delete(collection);
+  collection.clear();
+}
+
+function issueSignature(issues: readonly CoreIssue[]): string {
+  const version =
+    vscode.workspace.textDocuments.find(
+      (document) => document.uri.toString() === issues[0]?.uri,
+    )?.version ?? "closed";
+  return `${version}\u0000${JSON.stringify(issues)}`;
+}
+
 export async function publishWorkspaceDiagnostics(
   collection: vscode.DiagnosticCollection,
   index: WorkspaceIndex,
 ): Promise<void> {
-  collection.clear();
+  let published = publishedSignatures.get(collection);
+  if (!published) {
+    collection.clear();
+    published = new Map();
+    publishedSignatures.set(collection, published);
+  }
   const grouped = new Map<string, CoreIssue[]>();
   for (const issue of index.issues) {
     const values = grouped.get(issue.uri) ?? [];
     values.push(issue);
     grouped.set(issue.uri, values);
   }
+  for (const uriText of [...published.keys()]) {
+    if (grouped.has(uriText)) continue;
+    collection.delete(vscode.Uri.parse(uriText));
+    published.delete(uriText);
+  }
   for (const [uriText, issues] of grouped) {
+    const signature = issueSignature(issues);
+    if (published.get(uriText) === signature) continue;
+    published.set(uriText, signature);
     const uri = vscode.Uri.parse(uriText);
     const document = await documentForUri(uri);
+    if (!document) {
+      collection.delete(uri);
+      continue;
+    }
     if (!document) continue;
     const relatedDocuments = new Map<string, vscode.TextDocument>();
     for (const related of issues.flatMap((issue) => issue.related ?? [])) {

@@ -35,6 +35,36 @@ export function registerIndexCommands(
             detail: Messages.src.commands.index.text0013,
             command: "craftengineYaml.importMinecraftAssets",
           },
+          {
+            label: "$(library) 物品图鉴",
+            detail: "按 CraftEngine 的分类层级浏览全部物品, 逐层点进去查看",
+            command: "craftengineYaml.openItemGallery",
+          },
+          {
+            label: "$(graph) 占用分析",
+            detail: "custom-model-data、字符码位与方块状态的占用和冲突",
+            command: "craftengineYaml.openUsageReport",
+          },
+          {
+            label: "$(beaker) 预览当前文件的配方",
+            detail: "用原版界面的样子显示光标所在文件里的配方",
+            command: "craftengineYaml.previewRecipe",
+          },
+          {
+            label: "$(gift) 模拟战利品表",
+            detail: "模拟掉落, 统计概率与期望数量, 可设置时运等级",
+            command: "craftengineYaml.simulateLoot",
+          },
+          {
+            label: "$(symbol-snippet) 查看模板展开结果",
+            detail: "并排显示模板与参数全部代入之后的最终配置",
+            command: "craftengineYaml.showExpandedTemplate",
+          },
+          {
+            label: "$(comment) GUI / 聊天栏合成预览",
+            detail: "把图片字符、偏移与文字合成后的实际效果画出来",
+            command: "craftengineYaml.composePreview",
+          },
         ] satisfies readonly CraftEngineMenuPick[],
         {
           title: Messages.common.brand,
