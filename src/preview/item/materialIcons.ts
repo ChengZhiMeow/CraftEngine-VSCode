@@ -1138,6 +1138,35 @@ export class MaterialIconService {
     )
       return this.sizedVanillaIcon(item.clientBoundMaterial, normalizedSize);
     const generatedModels = this.generatedModelsFor(item, blocks);
+    const digest = this.workspaceDigest(item, resources, normalizedSize, blocks);
+    const key = `workspace:${digest}`;
+    const cached = this.cache.get(key);
+    if (cached) return cached;
+    // 同一个图标同时被多处请求 (资源浏览器、图鉴、补全) 时只渲染一次
+    let pending = this.pendingIcons.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const icon =
+          (await this.resolveWorkspaceIcon(
+            { key, item, resources, ...generatedModelSource(generatedModels) },
+            digest,
+            normalizedSize,
+          )) ?? (await this.missingIcon(normalizedSize));
+        this.cache.set(key, icon);
+        return icon;
+      })().finally(() => this.pendingIcons.delete(key));
+      this.pendingIcons.set(key, pending);
+    }
+    return pending;
+  }
+
+  private workspaceDigest(
+    item: ItemDefinition,
+    resources: ResourceFileCatalog,
+    normalizedSize: number,
+    blocks: readonly BlockDefinition[] | undefined,
+  ): string {
+    const generatedModels = this.generatedModelsFor(item, blocks);
     const identity = JSON.stringify({
       id: item.id,
       material: item.clientBoundMaterial,
@@ -1151,18 +1180,41 @@ export class MaterialIconService {
       generated: this.generatedSignature(generatedModels),
       size: normalizedSize,
     });
-    const digest = createHash("sha1").update(identity).digest("hex");
-    const key = `workspace:${digest}`;
-    const cached = this.cache.get(key);
-    if (cached) return cached;
-    const icon =
-      (await this.resolveWorkspaceIcon(
-        { key, item, resources, ...generatedModelSource(generatedModels) },
-        digest,
-        normalizedSize,
-      )) ?? (await this.missingIcon(normalizedSize));
-    this.cache.set(key, icon);
-    return icon;
+    return createHash("sha1").update(identity).digest("hex");
+  }
+
+  public cachedIconForItem(
+    item: ItemDefinition,
+    resources: ResourceFileCatalog,
+    size = ICON_SIZE,
+    blocks?: readonly BlockDefinition[],
+  ): vscode.Uri | undefined {
+    const normalizedSize = Math.max(8, Math.round(size));
+    if (
+      item.model === undefined &&
+      item.legacyModel === undefined &&
+      item.textures.length === 0 &&
+      item.itemModel === undefined
+    ) {
+      const canonical = makeIdentifier(item.clientBoundMaterial, "minecraft");
+      return normalizedSize === ICON_SIZE
+        ? this.cache.get(canonical)
+        : undefined;
+    }
+    return this.cache.get(`workspace:${this.workspaceDigest(item, resources, normalizedSize, blocks)}`);
+  }
+
+  private readonly pendingIcons = new Map<string, Promise<vscode.Uri>>();
+  private rasterTail: Promise<unknown> = Promise.resolve();
+
+  // 光栅化是纯 CPU 计算, 会占住扩展进程: 一次只渲染一个, 每个之间让出事件循环,
+  // 展开上百个物品时补全、悬浮、保存等功能仍能及时响应
+  private rasterize<T>(job: () => Promise<T>): Promise<T> {
+    const run = this.rasterTail
+      .then(() => new Promise<void>((resolve) => setImmediate(resolve)))
+      .then(job);
+    this.rasterTail = run.catch(() => undefined);
+    return run;
   }
 
   private async sizedVanillaIcon(
@@ -1225,6 +1277,17 @@ export class MaterialIconService {
       const output = this.outputPath(itemId);
       if (await fs.access(output).then(() => true, () => false))
         return vscode.Uri.file(output);
+      return await this.rasterize(() => this.renderVanillaIcon(itemId, output));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async renderVanillaIcon(
+    itemId: string,
+    output: string,
+  ): Promise<vscode.Uri | undefined> {
+    try {
       const itemPath = await this.assets.resource(itemId, "item-model");
       const itemJson: unknown = JSON.parse(await fs.readFile(itemPath, "utf8"));
       const layers = isRecord(itemJson) ? defaultLayers(itemJson.model) : [];
@@ -1261,6 +1324,18 @@ export class MaterialIconService {
       const output = this.workspaceOutputPath(source.item.id, digest, size);
       if (await fs.access(output).then(() => true, () => false))
         return vscode.Uri.file(output);
+      return await this.rasterize(() => this.renderWorkspaceIcon(source, output, size));
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async renderWorkspaceIcon(
+    source: WorkspaceIconSource,
+    output: string,
+    size: number,
+  ): Promise<vscode.Uri | undefined> {
+    try {
       const icon = new PNG({ width: size, height: size });
       let rendered = false;
       if (source.item.textures.length > 0) {

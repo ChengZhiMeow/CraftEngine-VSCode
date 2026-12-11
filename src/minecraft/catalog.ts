@@ -172,7 +172,12 @@ export class VanillaSoundCatalog {
       files.set(id, { id, hash: raw[0], size: raw[1] });
     }
     this.events = events;
-    this.eventIds = new Set(data.registries["minecraft:sound_event"] ?? []);
+    // SoundEvents.EMPTY 在代码里注册, 不在 sounds.json 里, 生成的注册表没有它;
+    // CraftEngine 的默认方块/家具声音就是它
+    this.eventIds = new Set([
+      ...(data.registries["minecraft:sound_event"] ?? []),
+      "minecraft:intentionally_empty",
+    ]);
     this.files = files;
   }
 

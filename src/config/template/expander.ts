@@ -2399,6 +2399,21 @@ export function expandConfigurations(
           ),
         );
       }
+      // CraftEngine 按配置段名分发 blueprint 下的每个键, 认不出的段名会被直接忽略,
+      // 里面定义的物品/方块都不会生成, 所以在段名上提示, 而不是只在引用处报“找不到”
+      for (const key of Object.keys(blueprint)) {
+        if (getSectionFamily(key.split("#", 1)[0] ?? key)) continue;
+        const source = sourceFor(file, section, section.key, "factory");
+        issues.push({
+          ...issueAt(
+            source,
+            "factory-unknown-section",
+            `CraftEngine 没有 ${key} 这个配置段, 这里的内容不会生成`,
+            section.ranges.keys.get(`${blueprintRoot}.${key}`),
+          ),
+          severity: "warning",
+        });
+      }
       let stopFactory = false;
       for (const row of rows) {
         const instance = row.value;

@@ -180,7 +180,13 @@ export class CraftEngineResourceExplorer
   implements vscode.TreeDataProvider<Node>, vscode.Disposable
 {
   public static readonly viewId = "craftengineYaml.resources";
-  private readonly emitter = new vscode.EventEmitter<Node | undefined>();
+  private readonly emitter = new vscode.EventEmitter<Node | Node[] | undefined>();
+  // 条目节点按 id 保留同一个对象, 图标渲染完后才能只刷新这些节点
+  private readonly entryNodes = new Map<string, Node>();
+  private readonly requestedIcons = new Set<string>();
+  private readonly readyIcons = new Set<string>();
+  private readonly iconResults = new Map<string, { readonly item: object; readonly generation: number; readonly uri: vscode.Uri }>();
+  private iconTimer: ReturnType<typeof setTimeout> | undefined;
   public readonly onDidChangeTreeData = this.emitter.event;
   private readonly disposables: vscode.Disposable[];
   private filter = "";
@@ -290,11 +296,18 @@ export class CraftEngineResourceExplorer
       });
     }
     if (node.type === "kind")
-      return node.entries.map((entry) => ({ type: "entry", entry }));
+      return node.entries.map((entry) => {
+        const key = entryKey(entry);
+        const existing = this.entryNodes.get(key);
+        if (existing?.type === "entry" && existing.entry === entry) return existing;
+        const created: Node = { type: "entry", entry };
+        this.entryNodes.set(key, created);
+        return created;
+      });
     return [];
   }
 
-  public async getTreeItem(node: Node): Promise<vscode.TreeItem> {
+  public getTreeItem(node: Node): vscode.TreeItem {
     if (node.type === "pack") {
       const item = new vscode.TreeItem(
         packLabel(node.pack),
@@ -326,7 +339,7 @@ export class CraftEngineResourceExplorer
     }
     const entry = node.entry;
     const item = new vscode.TreeItem(entry.id, vscode.TreeItemCollapsibleState.None);
-    item.id = `entry:${entry.kind}:${entry.id}:${entry.uri}:${entry.idRange.start}`;
+    item.id = `entry:${entryKey(entry)}`;
     item.description = `${path.basename(vscode.Uri.parse(entry.uri).fsPath)}${entry.direct ? "" : " · 模板生成"}`;
     item.tooltip = `${kindLabel(entry.kind)} ${entry.id}\n${vscode.Uri.parse(entry.uri).fsPath}`;
     item.contextValue = `entry.${entry.kind}`;
@@ -337,25 +350,59 @@ export class CraftEngineResourceExplorer
     };
     item.iconPath = new vscode.ThemeIcon(KIND_ICONS[entry.kind] ?? "symbol-misc");
     if (entry.item) {
-      try {
-        const index = this.support.manager.index;
-        item.iconPath = await this.support.icons.iconForItem(
-          entry.item,
-          index.resources,
-          index.generation,
-          32,
-          index.blocks,
-        );
-      } catch {
-        // 图标渲染失败时保留类型图标
-      }
+      // 不在这里等图标渲染: 展开上百个物品时 VS Code 会同时请求全部条目, 等渲染会让整个扩展卡住。
+      // 先用类型图标, 渲染好后只刷新对应条目
+      const index = this.support.manager.index;
+      const known = this.iconResults.get(entryKey(entry));
+      const cached =
+        this.support.icons.cachedIconForItem(entry.item, index.resources, 32, index.blocks) ??
+        known?.uri;
+      if (cached) item.iconPath = cached;
+      // 没有结果, 或结果来自旧的定义/旧代际时, 在后台 (重新) 渲染; 旧图标先继续显示
+      if (!known || (known.item !== entry.item && known.generation !== index.generation))
+        this.requestIcon(entry);
     }
     return item;
   }
 
+  private requestIcon(entry: ResourceEntry): void {
+    const item = entry.item;
+    if (!item) return;
+    const key = entryKey(entry);
+    if (this.requestedIcons.has(key)) return;
+    this.requestedIcons.add(key);
+    const index = this.support.manager.index;
+    void this.support.icons
+      .iconForItem(item, index.resources, index.generation, 32, index.blocks)
+      .then(
+        (uri) => {
+          this.iconResults.set(key, { item, generation: index.generation, uri });
+          if (this.iconResults.size > 20000) this.iconResults.clear();
+          this.readyIcons.add(key);
+          this.iconTimer ??= setTimeout(() => this.flushIcons(), 150);
+        },
+        () => undefined,
+      )
+      .finally(() => this.requestedIcons.delete(key));
+  }
+
+  private flushIcons(): void {
+    this.iconTimer = undefined;
+    const nodes = [...this.readyIcons]
+      .map((key) => this.entryNodes.get(key))
+      .filter((node): node is Node => node !== undefined);
+    this.readyIcons.clear();
+    if (nodes.length > 0) this.emitter.fire(nodes);
+  }
+
   public dispose(): void {
+    if (this.iconTimer) clearTimeout(this.iconTimer);
     for (const disposable of this.disposables) disposable.dispose();
   }
+}
+
+function entryKey(entry: ResourceEntry): string {
+  return `${entry.kind}:${entry.id}:${entry.uri}:${entry.idRange.start}`;
 }
 
 export class CraftEngineDocumentSymbolProvider implements vscode.DocumentSymbolProvider {

@@ -225,7 +225,7 @@ const STYLE = `
 `;
 
 const BODY = `
-<header class="top"><div><strong>物品图鉴</strong><span class="meta" id="count"></span></div><div class="actions"><input id="search" type="search" placeholder="搜索物品名或 ID (搜索全部物品)"></div></header>
+<header class="top"><div><strong>物品图鉴</strong><span class="meta" id="count"></span></div><div class="actions"><button id="back" title="返回上一级 (Esc / 鼠标侧键)" hidden>← 上一级</button><input id="search" type="search" placeholder="搜索物品名或 ID (搜索全部物品)"></div></header>
 <main class="shell single"><div class="view-stage"><div class="viewport"><div class="card-panel gallery-card">
 <nav id="crumbs"></nav><div class="muted" id="info"></div>
 <div id="content"></div></div></div>
@@ -244,6 +244,7 @@ function pseudoTile(id,name,icon,count){return '<div class="tile category" data-
 function itemTile(id){const it=DATA.items[id]||{id,name:id,custom:false,recipes:0,missing:true};return '<div class="tile item'+(it.missing?" missing":"")+(selected===id?" selected":"")+'" data-item="'+esc(id)+'" title="'+esc(it.name+"\\n"+id+(it.missing?"\\n这个物品不存在":""))+'"><div class="mc-slot">'+iconTag(id,"")+'</div><div class="name">'+esc(it.name)+'</div></div>';}
 function tiles(html){return '<div class="tiles">'+html+'</div>';}
 function render(){
+  document.getElementById("back").hidden=!(query||path.length);
   const crumbs=document.getElementById("crumbs");const info=document.getElementById("info");
   let html="";let total=0;
   if(query){
@@ -255,9 +256,9 @@ function render(){
     if(!html)html='<p class="muted">没有匹配的物品或分类</p>';total=hits.length;
   }else if(path.length===0){
     crumbs.innerHTML='<span class="here">图鉴</span>';
-    info.textContent=DATA.roots.length?"与游戏内 /ce item browser 的首页一致: 只列出未隐藏的分类, 点击进入下一层":"";
+    info.textContent="";
     if(DATA.roots.length)html+=tiles(DATA.roots.map(categoryTile).join(""));
-    else html+='<p class="muted">工作区里还没有定义 categories, 可以先从下面的入口浏览全部物品。</p>';
+    else html+='<p class="muted">没有定义 categories</p>';
     html+='<div class="group">其他入口</div>'+tiles(pseudoTile("@all","全部自定义物品","minecraft:bookshelf",DATA.all.length)+pseudoTile("@uncategorized","未放进任何分类的物品","minecraft:chest",DATA.uncategorized.length));
     const hidden=Object.values(DATA.categories).filter((c)=>c.hidden&&!Object.values(DATA.categories).some((o)=>o.members.includes("#"+c.id)));
     if(hidden.length)html+='<div class="group">没有被任何分类引用的隐藏分类</div>'+tiles(hidden.map((c)=>categoryTile(c.id)).join(""));
@@ -294,6 +295,9 @@ document.getElementById("crumbs").addEventListener("click",(event)=>{const a=eve
 document.getElementById("info").addEventListener("click",(event)=>{const a=event.target.closest("[data-open-category]");if(!a)return;const c=DATA.categories[a.dataset.openCategory];vscode.postMessage({type:"open",uri:c.uri,offset:c.offset});});
 document.getElementById("detail-actions").addEventListener("click",(event)=>{const b=event.target.closest("[data-act]");if(!b||!selected)return;const it=DATA.items[selected]||{id:selected};vscode.postMessage({type:b.dataset.act,id:it.id,uri:it.uri,offset:it.offset});});
 search.addEventListener("input",()=>{query=search.value.trim();select(null);render();});
+function goBack(){if(query){query="";search.value="";}else if(path.length){path.pop();}else return;select(null);render();document.querySelector(".viewport").scrollTo(0,0);}
+document.getElementById("back").addEventListener("click",goBack);
+window.addEventListener("mouseup",(event)=>{if(event.button===3){event.preventDefault();goBack();}});
 window.addEventListener("keydown",(event)=>{if(event.key==="Escape"){if(selected)select(null);else if(query){query="";search.value="";render();}else if(path.length){path.pop();render();}}if(event.key==="Backspace"&&document.activeElement!==search&&path.length&&!query){path.pop();select(null);render();}});
 window.addEventListener("message",(event)=>{if(event.data&&event.data.type==="icons"&&selected){const url=event.data.icons[selected];if(url)document.getElementById("detail-icon").src=url;}});
 render();

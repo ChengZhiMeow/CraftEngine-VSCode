@@ -4537,7 +4537,7 @@ export const Messages = {
 <label class="control-field"><span class="control-title">家具变体</span><select id="variant"></select></label>
 <div class="control-field"><span class="control-title">旋转规则</span><output id="rotation-rule" class="configured-value">自由旋转</output><small id="yaw-hint">当前配置允许任意家具朝向</small></div>
 <label class="control-field"><span class="control-title">家具朝向 <small id="yaw-value">0°</small></span><span class="paired-control"><input id="yaw" type="range" min="-180" max="180" step="1" value="0"><span class="number-box"><input id="yaw-number" type="number" min="-180" max="180" step="1" value="0"><span>°</span></span></span></label>
-<div class="control-field"><span class="control-title">配置展示物品</span><output id="configured-items" class="configured-value">当前变体未配置固定展示物品</output><small>读取当前变体元素中的 item；运行时物品展示行为不会伪造样品</small></div></section>
+<div class="control-field"><span class="control-title">配置展示物品</span><output id="configured-items" class="configured-value">当前变体未配置固定展示物品</output></div></section>
 <section><h3>座位与玩家</h3><label class="control-field"><span class="control-title">玩家座位</span><select id="seat"><option value="">不显示玩家</option></select></label>
 <label id="player-yaw-field" class="control-field"><span class="control-title">玩家朝向 <small id="player-yaw-value">0°</small></span><span class="paired-control"><input id="player-yaw" type="range" min="-180" max="180" step="1" value="0"><span class="number-box"><input id="player-yaw-number" type="number" min="-180" max="180" step="1" value="0"><span>°</span></span></span><small id="player-yaw-hint">可调整预览朝向；锁定座位仍会标出配置朝向</small></label></section>
 <section><h3>碰撞箱过滤</h3><div id="type-filters"></div><div id="source-filters"></div><details><summary>单个碰撞箱实例</summary><div id="instance-filters"></div></details></section>
@@ -4625,11 +4625,11 @@ export const Messages = {
       <section id="chat-controls">
         <h3>聊天栏参数</h3>
         <label class="control-field"><span>聊天场景</span><select id="chat-scene"><option value="grass">草地</option><option value="desert">沙漠</option><option value="stone">石地</option><option value="water">水域</option></select></label>
-        <label class="control-field"><span>聊天文字（多行）</span><textarea id="chat-output" rows="4" maxlength="1000" placeholder="每行一条消息, 全部显示在贴图右侧" spellcheck="false">Steve</textarea><small>所有行都跟在当前图片后面, 剩余宽度不足时自动换行, 最后一行位于最下方</small></label>
+        <label class="control-field"><span>聊天文字（多行）</span><textarea id="chat-output" rows="4" maxlength="1000" placeholder="每行一条消息, 全部显示在贴图右侧" spellcheck="false">Steve</textarea></label>
         <label class="control-field"><span>输入栏文字</span><input id="chat-input" type="text" value="" maxlength="40" spellcheck="false"></label>
         <div class="control-field"><label for="text-rgba">文字颜色（RGBA）</label><span class="rgba-control"><input id="text-rgba" type="text" value="rgba(255, 255, 255, 1)" spellcheck="false"><button id="text-rgba-swatch" class="rgba-swatch" type="button" aria-label="打开文字颜色调色盘" aria-haspopup="dialog" aria-expanded="false"></button></span></div>
         <div class="control-field"><label for="background-rgba">背景颜色（RGBA）</label><span class="rgba-control"><input id="background-rgba" type="text" value="rgba(0, 0, 0, 0.4)" spellcheck="false"><button id="background-rgba-swatch" class="rgba-swatch" type="button" aria-label="打开背景颜色调色盘" aria-haspopup="dialog" aria-expanded="false"></button></span></div>
-        <p class="hint">聊天栏高度、图片占用行数、文字行数和背景行数会自动计算</p>
+        
       </section>
       <section id="container-controls" hidden>
         <h3>容器参数</h3>

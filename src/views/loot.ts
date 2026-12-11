@@ -239,7 +239,7 @@ td.num{font-family:var(--vscode-editor-font-family);white-space:nowrap}
 const BODY = `
 <header class="top"><div><strong id="title">战利品模拟</strong><span class="meta" id="subtitle"></span></div></header>
 <main class="shell"><aside><h3>模拟条件</h3><div class="form" id="form"></div><button class="primary wide-button" id="run">开始模拟</button></aside>
-<div class="view-stage"><div class="viewport"><div class="card-panel result-card"><div id="result"><div class="muted">设置好条件后点击“开始模拟”。</div></div><div id="notes"></div></div></div>
+<div class="view-stage"><div class="viewport"><div class="card-panel result-card"><div id="result"></div><div id="notes"></div></div></div>
 <div class="status-bar"><span id="status"></span></div></div></main>
 `;
 

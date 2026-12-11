@@ -323,7 +323,7 @@ function card(r,i){
 }
 document.getElementById("title").textContent=DATA.title;document.getElementById("subtitle").textContent=DATA.subtitle;
 const list=document.getElementById("list");
-if(DATA.recipes.length===0){list.innerHTML='<p class="muted">这里没有可预览的配方。把光标放进 recipes 下的某个配方里再试, 或在物品图鉴里选一个物品查看它的配方。</p>';}
+if(DATA.recipes.length===0){list.innerHTML='<p class="muted">没有可预览的配方</p>';}
 else{let html="";let last="";DATA.recipes.forEach((r,i)=>{if(r.relation&&r.relation!==last){last=r.relation;html+='<div class="section">'+(r.relation==="produces"?"合成它的配方":"用到它的配方")+'</div>';}html+=card(r,i);});list.innerHTML=html;}
 watchIcons();
 list.addEventListener("click",(event)=>{

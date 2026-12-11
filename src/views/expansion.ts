@@ -66,14 +66,10 @@ export function renderExpansion(
   const lines = [
     "# CraftEngine 模板展开预览 (只读)",
     `# 来源: ${file}${focused.length > 0 ? ` · ${[...new Set(focused.map((entry) => entry.id))].join(", ")}` : " · 整个文件"}`,
-    "# 这里是模板、参数与版本条件全部代入之后, CraftEngine 实际读到的配置",
     "",
   ];
   if (entries.length === 0) {
-    lines.push(
-      "# 这个文件里没有可以展开的条目。",
-      "# 请确认文件已经被索引 (位于 resources/<包>/configuration 下), 并且没有语法错误。",
-    );
+    lines.push("# 没有可以展开的条目");
     return lines.join("\n");
   }
   const sections = new Map<string, Record<string, unknown>>();

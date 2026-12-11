@@ -163,7 +163,7 @@ export class CraftEngineComposePreview extends ViewPanel {
 canvas{image-rendering:pixelated;display:block;box-shadow:0 8px 28px color-mix(in srgb,#000 38%,transparent)}
 #issues{white-space:pre-wrap;color:var(--vscode-editorWarning-foreground)}
 </style></head><body>
-<header class="top"><div><strong>GUI / 聊天栏合成预览</strong><span class="meta">支持 &lt;image:命名空间:ID&gt;、&lt;shift:像素&gt;、&lt;l10n:键&gt;、&lt;i18n:键&gt; 以及颜色与样式标签, 一行对应一条消息</span></div></header>
+<header class="top"><div><strong>GUI / 聊天栏合成预览</strong></div></header>
 <main class="shell"><aside>
 <h3>场景</h3>
 <label class="control-field">显示位置<select id="scene"><option value="container">箱子界面标题</option><option value="chat">聊天栏</option><option value="actionbar">动作栏</option><option value="plain">纯文本</option></select></label>
