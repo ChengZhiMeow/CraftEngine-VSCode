@@ -260,6 +260,21 @@ export function collectItemGeneratedModels(
   }
 }
 
+// 每个物品自己的生成模型叠在共享表上, 不复制整张共享表
+class LayeredModels extends Map<string, unknown> {
+  public constructor(private readonly base: ReadonlyMap<string, unknown>) {
+    super();
+  }
+
+  public override get(key: string): unknown {
+    return super.has(key) ? super.get(key) : this.base.get(key);
+  }
+
+  public override has(key: string): boolean {
+    return super.has(key) || this.base.has(key);
+  }
+}
+
 function generatedModelsByRoot(
   items: readonly ItemDefinition[],
   includeInactive: boolean,
@@ -292,7 +307,7 @@ function referencesFor(
   const references: References = {
     models: new Set(),
     textures: new Set(),
-    generatedModels: new Map(sharedGeneratedModels),
+    generatedModels: new LayeredModels(sharedGeneratedModels),
   };
   for (const texture of item.textures)
     references.textures.add(assetIdentifier(texture));

@@ -104,6 +104,10 @@ const WATCHED_GLOB = "**/*.{yml,yaml,png,json,mcmeta,ogg,js,bbmodel,zip}";
 
 type WatchEventKind = "create" | "change" | "delete";
 
+function isPackMetadata(filePath: string): boolean {
+  return path.basename(filePath).toLowerCase() === "pack.yml";
+}
+
 function referenceAtOffset<T extends { readonly range: TextRange }>(
   references: readonly T[],
   offset: number,
@@ -160,6 +164,10 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
   private readonly rebuildCoordinator: RebuildCoordinator<WorkspaceIndex>;
   private generation = 0;
   private resourceFilesDirty = true;
+  // 只改文件内容时包和配置文件列表不变, 不必每次重建都重新遍历目录、重读所有文件
+  private discoveryDirty = true;
+  private discoveryKey = "";
+  private readonly diskTexts = new Map<string, string>();
   private resourceFilesSignature = "";
   private scriptFilesDirty = true;
   private scriptFilesSignature = "";
@@ -182,10 +190,14 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
     uri: vscode.Uri,
     kind: WatchEventKind,
   ): void => {
+    this.diskTexts.delete(canonicalPath(uri.fsPath));
     const isBlueprint = /\.bbmodel$/iu.test(uri.path);
     const isScript = /\.js$/iu.test(uri.path);
     // 脚本与蓝图目录快照只保存路径集合, 内容变更不影响任何索引数据
     if (kind === "change" && (isBlueprint || isScript)) return;
+    // 增删文件或改动包元数据才会改变包和配置文件列表
+    if (kind !== "change" || isPackMetadata(uri.fsPath))
+      this.discoveryDirty = true;
     // 编辑器里打开的 YAML/JSON 一直按编辑器内容建索引, 保存时内容与索引相同,
     // 不再为保存触发一次全量重建 (否则每次保存都会占住扩展进程, 拖慢保存)
     if (
@@ -227,6 +239,8 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
       vscode.workspace.onDidChangeTextDocument((event) => {
         if (event.document.languageId === "json")
           this.resourceFilesDirty = true;
+        if (isPackMetadata(event.document.uri.fsPath))
+          this.discoveryDirty = true;
         if (
           event.document.languageId === "yaml" ||
           event.document.languageId === "json"
@@ -252,8 +266,10 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
         this.scheduleRebuild(),
       ),
       vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("craftengineYaml"))
+        if (event.affectsConfiguration("craftengineYaml")) {
+          this.discoveryDirty = true;
           this.scheduleRebuild();
+        }
       }),
     );
   }
@@ -378,6 +394,8 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
   public async rebuildFromScratch(): Promise<WorkspaceIndex> {
     return this.rebuildCoordinator.rebuildFromScratch(() => {
       this.parsedCache.clear();
+      this.diskTexts.clear();
+      this.discoveryDirty = true;
       this.pngCache.clear();
       this.resourceFilesDirty = true;
       this.resourceFilesSignature = "";
@@ -722,11 +740,23 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
         )
         .map((document) => document.uri.fsPath),
     ];
-    this.discovered = await discoverWorkspace(
-      inputs,
-      this.manualRoots(),
-      overlay,
-    );
+    const manualRoots = this.manualRoots();
+    const discoveryKey = JSON.stringify([inputs, manualRoots]);
+    if (this.discoveryDirty || discoveryKey !== this.discoveryKey) {
+      // 读标记与清标记排在 await 之前, 遍历期间到达的事件留给下一次重建
+      this.discoveryDirty = false;
+      this.discoveryKey = discoveryKey;
+      try {
+        this.discovered = await discoverWorkspace(
+          inputs,
+          manualRoots,
+          overlay,
+        );
+      } catch (error) {
+        this.discoveryDirty = true;
+        throw error;
+      }
+    }
     this.installRootWatchers();
     const standaloneFiles = await this.standaloneFiles(overlay);
     this.configVersion = workspaceConfigVersion(standaloneFiles);
@@ -752,9 +782,12 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
     const packed: ParsedPackFile[] = [];
     for (const config of files.values()) {
       try {
-        const text =
-          overlay.get(canonicalPath(config.path)) ??
-          (await fs.readFile(config.path, "utf8"));
+        const key = canonicalPath(config.path);
+        let text = overlay.get(key) ?? this.diskTexts.get(key);
+        if (text === undefined) {
+          text = await fs.readFile(config.path, "utf8");
+          this.diskTexts.set(key, text);
+        }
         const parsed = this.parse(config.path, text);
         parsedFiles.set(parsed.uri, parsed);
         packed.push({ parsed, pack: config.pack });

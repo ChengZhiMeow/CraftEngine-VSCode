@@ -2321,6 +2321,63 @@ export function expandTemplateIdValueSections(
   return { entries, issues };
 }
 
+interface FileExpansion {
+  readonly configurations: readonly ConfigurationCandidateInput[];
+  readonly opaqueSections: readonly GeneratedOpaqueSection[];
+  readonly issues: readonly CoreIssue[];
+}
+
+// 增量重建: 文件内容不变时解析结果是同一个对象, 模板定义没变时整个模板目录也复用,
+// 这样只有改动的文件需要重新展开
+const packSignatures = new WeakMap<PackSource, string>();
+function packSignature(pack: PackSource): string {
+  let signature = packSignatures.get(pack);
+  if (signature === undefined) {
+    signature = JSON.stringify(pack);
+    packSignatures.set(pack, signature);
+  }
+  return signature;
+}
+
+let cachedTemplates:
+  | {
+      readonly key: string;
+      readonly catalog: TemplateCatalog;
+      readonly issues: readonly CoreIssue[];
+    }
+  | undefined;
+
+function templatesFor(
+  files: readonly ParsedPackFile[],
+): { readonly catalog: TemplateCatalog; readonly issues: readonly CoreIssue[] } {
+  // 按模板段本身的文本和位置判断: 只改了模板文件里的其他部分时模板目录不变
+  const parts: string[] = [];
+  for (const file of files)
+    for (const section of file.parsed.sections)
+      if (getSectionFamily(section.type)?.canonical === "templates")
+        parts.push(
+          file.parsed.uri,
+          String(section.keyRange.start),
+          file.parsed.text.slice(section.keyRange.start, section.valueRange.end),
+          packSignature(file.pack),
+        );
+  const key = parts.join("\0");
+  if (cachedTemplates?.key === key) return cachedTemplates;
+  const issues: CoreIssue[] = [];
+  const catalog = collectTemplates(files, issues);
+  cachedTemplates = { key, catalog, issues };
+  return cachedTemplates;
+}
+
+const fileExpansions = new WeakMap<
+  object,
+  {
+    readonly catalog: TemplateCatalog;
+    readonly pack: string;
+    readonly result: FileExpansion;
+  }
+>();
+
 export function expandConfigurations(
   files: readonly ParsedPackFile[],
 ): ExpansionResult {
@@ -2328,9 +2385,48 @@ export function expandConfigurations(
   const configurations: ConfigurationCandidateInput[] = [];
   const opaqueSections: GeneratedOpaqueSection[] = [];
 
-  const templateCatalog = collectTemplates(files, issues);
+  const { catalog: templateCatalog, issues: templateIssues } =
+    templatesFor(files);
+  issues.push(...templateIssues);
 
   for (const file of files) {
+    const pack = packSignature(file.pack);
+    const cached = fileExpansions.get(file.parsed);
+    let result: FileExpansion;
+    if (cached && cached.catalog === templateCatalog && cached.pack === pack) {
+      result = cached.result;
+    } else {
+      result = expandFile(file, templateCatalog);
+      fileExpansions.set(file.parsed, {
+        catalog: templateCatalog,
+        pack,
+        result,
+      });
+    }
+    configurations.push(...result.configurations);
+    opaqueSections.push(...result.opaqueSections);
+    issues.push(...result.issues);
+  }
+  const candidates: ImageCandidateInput[] = configurations
+    .filter((candidate) => candidate.kind === "image")
+    .map(({ rawId, value, source }) => ({ rawId, value, source }));
+  return {
+    templates: templateCatalog.definitions,
+    candidates,
+    configurations,
+    opaqueSections,
+    issues,
+  };
+}
+
+function expandFile(
+  file: ParsedPackFile,
+  templateCatalog: TemplateCatalog,
+): FileExpansion {
+  const issues: CoreIssue[] = [];
+  const configurations: ConfigurationCandidateInput[] = [];
+  const opaqueSections: GeneratedOpaqueSection[] = [];
+  {
     const templates = templateDirectoryForOwner(templateCatalog, file.pack);
     for (const section of file.parsed.sections) {
       const directKind = resourceKind(section.type);
@@ -2525,14 +2621,5 @@ export function expandConfigurations(
       }
     }
   }
-  const candidates: ImageCandidateInput[] = configurations
-    .filter((candidate) => candidate.kind === "image")
-    .map(({ rawId, value, source }) => ({ rawId, value, source }));
-  return {
-    templates: templateCatalog.definitions,
-    candidates,
-    configurations,
-    opaqueSections,
-    issues,
-  };
+  return { configurations, opaqueSections, issues };
 }

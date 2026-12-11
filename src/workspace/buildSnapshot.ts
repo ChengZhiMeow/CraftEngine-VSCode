@@ -209,6 +209,43 @@ function documentsByUri(index: WorkspaceIndex): ReadonlyMap<
   return documents;
 }
 
+// 原版集合每次重建都一样, 复用同一批对象, 下游才能按对象缓存解析结果
+interface VanillaSets {
+  readonly items: ReadonlySet<string>;
+  readonly blocks: ReadonlySet<string>;
+  readonly entityTypes: ReadonlySet<string>;
+  readonly components: ReadonlySet<string>;
+  readonly jukeboxSongs: ReadonlySet<string>;
+  registry(id: string): ReadonlySet<string> | undefined;
+}
+
+const vanillaSetCache = new WeakMap<VanillaCatalog, VanillaSets>();
+
+function vanillaSetsFor(catalog: VanillaCatalog): VanillaSets {
+  let sets = vanillaSetCache.get(catalog);
+  if (!sets) {
+    const registries = new Map<string, ReadonlySet<string>>();
+    sets = {
+      items: new Set(catalog.items.map((item) => item.id)),
+      blocks: new Set(catalog.blocks),
+      entityTypes: new Set(catalog.entityTypes),
+      components: new Set(catalog.components),
+      jukeboxSongs: new Set(catalog.registries["minecraft:jukebox_song"] ?? []),
+      registry(id) {
+        if (!Object.hasOwn(catalog.registries, id)) return undefined;
+        let set = registries.get(id);
+        if (!set) {
+          set = new Set(catalog.registries[id]);
+          registries.set(id, set);
+        }
+        return set;
+      },
+    };
+    vanillaSetCache.set(catalog, sets);
+  }
+  return sets;
+}
+
 export async function buildWorkspaceSnapshot(
   input: WorkspaceSnapshotBuildInput,
 ): Promise<WorkspaceSnapshotBuildResult> {
@@ -243,20 +280,14 @@ export async function buildWorkspaceSnapshot(
     );
   const globalVariables = buildGlobalVariableCatalog(packedWithOpaque);
 
-  const vanillaItems = input.vanillaCatalog
-    ? new Set(input.vanillaCatalog.items.map((item) => item.id))
+  const vanillaSets = input.vanillaCatalog
+    ? vanillaSetsFor(input.vanillaCatalog)
     : undefined;
-  const vanillaBlocks = input.vanillaCatalog
-    ? new Set(input.vanillaCatalog.blocks)
-    : undefined;
-  const vanillaEntityTypes = input.vanillaCatalog
-    ? new Set(input.vanillaCatalog.entityTypes)
-    : undefined;
+  const vanillaItems = vanillaSets?.items;
+  const vanillaBlocks = vanillaSets?.blocks;
+  const vanillaEntityTypes = vanillaSets?.entityTypes;
   const registry = (id: string): ReadonlySet<string> | undefined =>
-    input.vanillaCatalog &&
-    Object.hasOwn(input.vanillaCatalog.registries, id)
-      ? new Set(input.vanillaCatalog.registries[id])
-      : undefined;
+    vanillaSets?.registry(id);
 
   const soundIndex = input.vanillaSoundCatalog
     ? await buildSoundIndex(
@@ -297,11 +328,9 @@ export async function buildWorkspaceSnapshot(
     ...(vanillaItems ? { vanillaMaterials: vanillaItems } : {}),
     ...(input.vanillaCatalog
       ? {
-          vanillaComponents: new Set(input.vanillaCatalog.components),
+          vanillaComponents: vanillaSetsFor(input.vanillaCatalog).components,
           vanillaBlockStates: input.vanillaCatalog.blockStates,
-          vanillaJukeboxSongs: new Set(
-            input.vanillaCatalog.registries["minecraft:jukebox_song"] ?? [],
-          ),
+          vanillaJukeboxSongs: vanillaSetsFor(input.vanillaCatalog).jukeboxSongs,
         }
       : {}),
     ...(vanillaBlocks ? { vanillaBlocks } : {}),

@@ -225,10 +225,14 @@ let templateTexts = new Map<string, string>();
 let templateEpoch = 0;
 
 function updateTemplateEpoch(index: WorkspaceIndex): void {
+  // 只看模板本身的文本和位置: 模板文件里其他部分的改动不影响别的文件的引用
   const next = new Map<string, string>();
   for (const template of index.templates) {
-    if (next.has(template.uri)) continue;
-    next.set(template.uri, index.parsedFiles.get(template.uri)?.text ?? "");
+    const text = index.parsedFiles.get(template.uri)?.text ?? "";
+    next.set(
+      `${template.uri}\u0000${template.keyRange.start}`,
+      text.slice(template.keyRange.start, template.entryRange.end),
+    );
   }
   let changed = next.size !== templateTexts.size;
   if (!changed)

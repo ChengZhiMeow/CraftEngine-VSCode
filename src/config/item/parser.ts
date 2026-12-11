@@ -2780,6 +2780,68 @@ function addItemConflicts(
   }
 }
 
+// 增量重建: 没改动的文件展开出的候选项是同一个对象, 选项相同时直接复用上次的解析结果
+const objectIds = new WeakMap<object, number>();
+let nextObjectId = 0;
+function objectId(value: object | undefined): number {
+  if (value === undefined) return 0;
+  let id = objectIds.get(value);
+  if (id === undefined) {
+    id = (nextObjectId += 1);
+    objectIds.set(value, id);
+  }
+  return id;
+}
+
+const optionKeys = new WeakMap<ItemBuildOptions, string>();
+function itemOptionsKey(options: ItemBuildOptions): string {
+  let key = optionKeys.get(options);
+  if (key === undefined) {
+    key = JSON.stringify([
+      options.includeInactiveDiagnostics,
+      options.unknownExtensionSyntax,
+      options.configVersion,
+      objectId(options.vanillaMaterials),
+      objectId(options.vanillaComponents),
+      objectId(options.vanillaJukeboxSongs),
+      objectId(options.vanillaBlocks),
+      objectId(options.vanillaBlockStates),
+      objectId(options.vanillaEntityTypes),
+      options.jukeboxSongs?.map(
+        (song) =>
+          `${song.source.pack.active}:${song.source.pack.resourcesRoot}:${song.id}`,
+      ),
+    ]);
+    optionKeys.set(options, key);
+  }
+  return key;
+}
+
+const parsedItems = new WeakMap<
+  ConfigurationCandidateInput,
+  {
+    readonly key: string;
+    readonly item: ItemDefinition | undefined;
+    readonly issues: readonly CoreIssue[];
+  }
+>();
+
+function cachedParseItem(
+  candidate: ConfigurationCandidateInput,
+  options: ItemBuildOptions,
+  issues: CoreIssue[],
+): ItemDefinition | undefined {
+  const key = itemOptionsKey(options);
+  let cached = parsedItems.get(candidate);
+  if (cached?.key !== key) {
+    const local: CoreIssue[] = [];
+    cached = { key, item: parseItem(candidate, options, local), issues: local };
+    parsedItems.set(candidate, cached);
+  }
+  issues.push(...cached.issues);
+  return cached.item;
+}
+
 export function buildItemIndex(
   configurations: readonly ConfigurationCandidateInput[],
   inheritedIssues: readonly CoreIssue[],
@@ -2789,7 +2851,7 @@ export function buildItemIndex(
   const items: ItemDefinition[] = [];
   for (const candidate of configurations) {
     if (candidate.kind === "item") {
-      const item = parseItem(candidate, options, issues);
+      const item = cachedParseItem(candidate, options, issues);
       if (item) items.push(item);
     }
   }
@@ -2839,13 +2901,13 @@ export function buildItemIndex(
   validateFurnitureItemReferences(items, furnitureIndex.furniture, issues);
   addItemConflicts(items, issues);
   addItemAliasConflicts(items, issues);
+  const activeUris = new Set(
+    configurations
+      .filter((candidate) => candidate.source.pack.active)
+      .map((candidate) => candidate.source.uri),
+  );
   const visibleIssues = issues.filter(
-    (entry) =>
-      options.includeInactiveDiagnostics ||
-      configurations.some(
-        (candidate) =>
-          candidate.source.uri === entry.uri && candidate.source.pack.active,
-      ),
+    (entry) => options.includeInactiveDiagnostics || activeUris.has(entry.uri),
   );
   return {
     items,

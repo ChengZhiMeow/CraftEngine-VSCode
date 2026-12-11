@@ -65,10 +65,15 @@ export function resetPublishedDiagnostics(
 }
 
 // 偏移相同但换行位置变了时行列也会变, 所以签名里带上索引文本的长度与行数
+const textShapes = new WeakMap<object, string>();
+
 function issueSignature(issues: readonly CoreIssue[], index: WorkspaceIndex): string {
-  const text = index.parsedFiles.get(issues[0]?.uri ?? "")?.text;
-  const shape =
-    text === undefined ? "disk" : `${text.length}:${text.split("\n").length}`;
+  const parsed = index.parsedFiles.get(issues[0]?.uri ?? "");
+  let shape = parsed ? textShapes.get(parsed) : "disk";
+  if (shape === undefined && parsed) {
+    shape = `${parsed.text.length}:${parsed.text.split("\n").length}`;
+    textShapes.set(parsed, shape);
+  }
   return `${shape}\u0000${JSON.stringify(issues)}`;
 }
 

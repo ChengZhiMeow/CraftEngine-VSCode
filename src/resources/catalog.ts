@@ -248,7 +248,23 @@ export function textureCandidatesForRoot(
   );
 }
 
-export async function readResourceTextInfo(
+// 资源文件变化时会重新扫描出新的 ResourceFile 对象, 同一个对象的内容可以一直复用,
+// 每次重建不必把所有模型 JSON 再读一遍
+const resourceTexts = new WeakMap<ResourceFile, Promise<ResourceTextInfo>>();
+
+export function readResourceTextInfo(
+  file: ResourceFile,
+): Promise<ResourceTextInfo> {
+  let pending = resourceTexts.get(file);
+  if (!pending) {
+    pending = readUncachedResourceTextInfo(file);
+    resourceTexts.set(file, pending);
+    pending.catch(() => resourceTexts.delete(file));
+  }
+  return pending;
+}
+
+async function readUncachedResourceTextInfo(
   file: ResourceFile,
 ): Promise<ResourceTextInfo> {
   const text = file.text ?? (await fs.readFile(file.path, "utf8"));
