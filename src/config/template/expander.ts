@@ -15,7 +15,7 @@ import {
 } from "../expression/evaluator.js";
 import type { ImageSource } from "../image/model.js";
 import { getSectionFamily } from "../registry/sectionRegistry.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import type { CoreIssue, TextRange } from "../../diagnostics/model.js";
 import { makeIdentifier, splitIdentifier } from "../../util/identifiers.js";
 import { isRecord, isUnknownArray } from "../../util/records.js";
@@ -528,16 +528,12 @@ function integerValue(
 }
 
 function booleanLike(value: unknown, context: PlaceholderContext): boolean {
-  try {
-    return craftEngineBoolean(value);
-  } catch {
-    context.report(
-      Messages.src.config.template.expander.text0004(
-        templateArgumentText(value),
-      ),
-    );
-    return false;
-  }
+  const parsed = tryCraftEngineBoolean(value);
+  if (parsed !== undefined) return parsed;
+  context.report(
+    Messages.src.config.template.expander.text0004(templateArgumentText(value)),
+  );
+  return false;
 }
 
 function evaluateNestedArgument(

@@ -522,16 +522,18 @@ function allocateCodepoints(
     }
   }
 
+  // 已占用的码位只增不减, 每个字体接着上一次分配到的位置往后找
+  const cursors = new Map<string, number>();
   for (let index = 0; index < images.length; index += 1) {
     const image = images[index];
     if (!image || image.spec.kind !== "bitmap") continue;
-    const fontUsed =
-      used.get(`${image.source.pack.resourcesRoot}\0${image.spec.font}`) ??
-      new Map<number, ImageDefinition>();
+    const scope = `${image.source.pack.resourcesRoot}\0${image.spec.font}`;
+    const fontUsed = used.get(scope) ?? new Map<number, ImageDefinition>();
     let next =
-      image.spec.font === "minecraft:default"
+      cursors.get(scope) ??
+      (image.spec.font === "minecraft:default"
         ? (options.minecraftDefaultCodepointStart ?? 57_344)
-        : (options.codepointStart ?? 19_968);
+        : (options.codepointStart ?? 19_968));
     const codepoints = image.spec.codepoints.map((row) =>
       row.map((point) => {
         if (point !== undefined) return point;
@@ -542,6 +544,7 @@ function allocateCodepoints(
         return allocated;
       }),
     );
+    cursors.set(scope, next);
     images[index] = { ...image, spec: { ...image.spec, codepoints } };
   }
 }

@@ -10,7 +10,10 @@ import type {
   ConfigurationSource,
 } from "../model.js";
 import { validateSchemaNumberProviders } from "../number-provider/validation.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import {
+  craftEngineBoolean,
+  tryCraftEngineBoolean,
+} from "../parsing/packMetadata.js";
 import {
   isValidRegistryDiscriminator,
   localRegistryDiscriminator,
@@ -351,11 +354,7 @@ function numberValue(value: unknown, fallback = 0): number {
 }
 
 function booleanValue(value: unknown, fallback: boolean): boolean {
-  try {
-    return craftEngineBoolean(value);
-  } catch {
-    return fallback;
-  }
+  return tryCraftEngineBoolean(value) ?? fallback;
 }
 
 function vector3(value: unknown): FurnitureVector3 | undefined {

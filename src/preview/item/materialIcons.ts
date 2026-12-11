@@ -8,6 +8,7 @@ import * as vscode from "vscode";
 import type { BlockDefinition } from "../../config/block/model.js";
 import type { ItemDefinition } from "../../config/item/model.js";
 import { collectBlockGeneratedModels } from "../../resources/blockGeneration.js";
+import { collectItemGeneratedModels } from "../../resources/item.js";
 import type { VanillaAssetStore } from "../../minecraft/assets/store.js";
 import type {
   ResourceFile,
@@ -21,7 +22,7 @@ import { isRecord, isUnknownArray } from "../../util/records.js";
 import { PLAYER_SKIN_PNG } from "../shared/playerSkin.js";
 
 const ICON_SIZE = 32;
-const ICON_RENDERER_REVISION = "8";
+const ICON_RENDERER_REVISION = "9";
 // 资源纪元只在本次会话内有意义, 磁盘上的工作区图标按会话区分
 const ICON_SESSION = `${process.pid}:${Date.now()}`;
 
@@ -42,6 +43,28 @@ interface WorkspaceIconSource {
   readonly resources: ResourceFileCatalog;
   // CraftEngine 由方块 state 的 texture(s) / model.generation 生成、磁盘上不存在的模型
   readonly generatedModels?: ReadonlyMap<string, unknown>;
+}
+
+export type IconPriority = "normal" | "background";
+
+interface RasterJob {
+  readonly key: string;
+  readonly job: () => Promise<unknown>;
+  priority: IconPriority;
+  readonly promise: Promise<unknown>;
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (error: unknown) => void;
+}
+
+// item_model 指向 minecraft:air 时游戏里不渲染任何东西
+function rendersNothing(item: ItemDefinition): boolean {
+  return (
+    item.model === undefined &&
+    item.legacyModel === undefined &&
+    item.textures.length === 0 &&
+    item.itemModel !== undefined &&
+    makeIdentifier(item.itemModel, "minecraft") === "minecraft:air"
+  );
 }
 
 function generatedModelSource(
@@ -1071,7 +1094,31 @@ export class MaterialIconService {
     | undefined;
 
   // 与物品预览一致: 同一 resources 根、同为启用或未启用的方块生成的模型都可用
+  // 物品自己 model.generation 生成的模型叠加在同资源目录的方块生成模型上
+  private readonly itemGeneratedModels = new WeakMap<
+    ItemDefinition,
+    {
+      readonly base: ReadonlyMap<string, unknown> | undefined;
+      readonly models: ReadonlyMap<string, unknown> | undefined;
+    }
+  >();
+
   private generatedModelsFor(
+    item: ItemDefinition,
+    blocks: readonly BlockDefinition[] | undefined,
+  ): ReadonlyMap<string, unknown> | undefined {
+    const base = this.blockGeneratedModelsFor(item, blocks);
+    const cached = this.itemGeneratedModels.get(item);
+    if (cached && cached.base === base) return cached.models;
+    const own = new Map<string, unknown>();
+    collectItemGeneratedModels(item, own);
+    const models =
+      own.size === 0 ? base : new Map([...(base ?? new Map()), ...own]);
+    this.itemGeneratedModels.set(item, { base, models });
+    return models;
+  }
+
+  private blockGeneratedModelsFor(
     item: ItemDefinition,
     blocks: readonly BlockDefinition[] | undefined,
   ): ReadonlyMap<string, unknown> | undefined {
@@ -1128,6 +1175,7 @@ export class MaterialIconService {
     _generation: number,
     size = ICON_SIZE,
     blocks?: readonly BlockDefinition[],
+    priority: IconPriority = "normal",
   ): Promise<vscode.Uri> {
     const normalizedSize = Math.max(8, Math.round(size));
     if (
@@ -1137,6 +1185,7 @@ export class MaterialIconService {
       item.itemModel === undefined
     )
       return this.sizedVanillaIcon(item.clientBoundMaterial, normalizedSize);
+    if (rendersNothing(item)) return this.emptyIcon(normalizedSize);
     const generatedModels = this.generatedModelsFor(item, blocks);
     const digest = this.workspaceDigest(item, resources, normalizedSize, blocks);
     const key = `workspace:${digest}`;
@@ -1144,17 +1193,28 @@ export class MaterialIconService {
     if (cached) return cached;
     // 同一个图标同时被多处请求 (资源浏览器、图鉴、补全) 时只渲染一次
     let pending = this.pendingIcons.get(key);
+    if (pending && priority === "normal") {
+      this.pendingPriority.set(key, "normal");
+      this.promoteRaster(
+        `workspace:${this.workspaceOutputPath(item.id, digest, normalizedSize)}`,
+      );
+    }
     if (!pending) {
+      this.pendingPriority.set(key, priority);
       pending = (async () => {
         const icon =
           (await this.resolveWorkspaceIcon(
             { key, item, resources, ...generatedModelSource(generatedModels) },
             digest,
             normalizedSize,
+            () => this.pendingPriority.get(key) ?? priority,
           )) ?? (await this.missingIcon(normalizedSize));
         this.cache.set(key, icon);
         return icon;
-      })().finally(() => this.pendingIcons.delete(key));
+      })().finally(() => {
+        this.pendingIcons.delete(key);
+        this.pendingPriority.delete(key);
+      });
       this.pendingIcons.set(key, pending);
     }
     return pending;
@@ -1201,20 +1261,76 @@ export class MaterialIconService {
         ? this.cache.get(canonical)
         : undefined;
     }
+    if (rendersNothing(item)) return undefined;
     return this.cache.get(`workspace:${this.workspaceDigest(item, resources, normalizedSize, blocks)}`);
   }
 
   private readonly pendingIcons = new Map<string, Promise<vscode.Uri>>();
-  private rasterTail: Promise<unknown> = Promise.resolve();
+  private readonly pendingPriority = new Map<string, IconPriority>();
+  private readonly rasterQueues: Record<"normal" | "background", RasterJob[]> = {
+    normal: [],
+    background: [],
+  };
+  private readonly rasterJobs = new Map<string, RasterJob>();
+  private rasterRunning = false;
 
   // 光栅化是纯 CPU 计算, 会占住扩展进程: 一次只渲染一个, 每个之间让出事件循环,
-  // 展开上百个物品时补全、悬浮、保存等功能仍能及时响应
-  private rasterize<T>(job: () => Promise<T>): Promise<T> {
-    const run = this.rasterTail
-      .then(() => new Promise<void>((resolve) => setImmediate(resolve)))
-      .then(job);
-    this.rasterTail = run.catch(() => undefined);
-    return run;
+  // 展开上百个物品时补全、悬浮、保存等功能仍能及时响应.
+  // 资源浏览器批量请求的图标排在后面, 编辑器和预览要的图标先渲染
+  private rasterize<T>(
+    key: string,
+    job: () => Promise<T>,
+    priority: IconPriority = "normal",
+  ): Promise<T> {
+    const queued = this.rasterJobs.get(key);
+    if (queued) {
+      if (priority === "normal") this.promoteRaster(key);
+      return queued.promise as Promise<T>;
+    }
+    let resolve!: (value: unknown) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<unknown>((onResolve, onReject) => {
+      resolve = onResolve;
+      reject = onReject;
+    });
+    const entry: RasterJob = { key, job, priority, promise, resolve, reject };
+    this.rasterJobs.set(key, entry);
+    this.rasterQueues[priority].push(entry);
+    void this.drainRaster();
+    return promise as Promise<T>;
+  }
+
+  private promoteRaster(key: string): void {
+    const queued = this.rasterJobs.get(key);
+    if (!queued || queued.priority === "normal") return;
+    const background = this.rasterQueues.background;
+    const position = background.indexOf(queued);
+    if (position >= 0) background.splice(position, 1);
+    queued.priority = "normal";
+    this.rasterQueues.normal.push(queued);
+  }
+
+  private async drainRaster(): Promise<void> {
+    if (this.rasterRunning) return;
+    this.rasterRunning = true;
+    try {
+      for (;;) {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const entry =
+          this.rasterQueues.normal.shift() ??
+          this.rasterQueues.background.shift();
+        if (!entry) return;
+        try {
+          entry.resolve(await entry.job());
+        } catch (error) {
+          entry.reject(error);
+        } finally {
+          this.rasterJobs.delete(entry.key);
+        }
+      }
+    } finally {
+      this.rasterRunning = false;
+    }
   }
 
   private async sizedVanillaIcon(
@@ -1277,7 +1393,9 @@ export class MaterialIconService {
       const output = this.outputPath(itemId);
       if (await fs.access(output).then(() => true, () => false))
         return vscode.Uri.file(output);
-      return await this.rasterize(() => this.renderVanillaIcon(itemId, output));
+      return await this.rasterize(`vanilla:${output}`, () =>
+        this.renderVanillaIcon(itemId, output),
+      );
     } catch {
       return undefined;
     }
@@ -1318,13 +1436,18 @@ export class MaterialIconService {
     source: WorkspaceIconSource,
     digest: string,
     size: number,
+    priority: () => IconPriority,
   ): Promise<vscode.Uri | undefined> {
     try {
       await this.workspaceCleanup;
       const output = this.workspaceOutputPath(source.item.id, digest, size);
       if (await fs.access(output).then(() => true, () => false))
         return vscode.Uri.file(output);
-      return await this.rasterize(() => this.renderWorkspaceIcon(source, output, size));
+      return await this.rasterize(
+        `workspace:${output}`,
+        () => this.renderWorkspaceIcon(source, output, size),
+        priority(),
+      );
     } catch {
       return undefined;
     }
@@ -1354,6 +1477,8 @@ export class MaterialIconService {
         for (const layer of layers)
           rendered =
             (await this.renderLayer(icon, layer, source, depth)) || rendered;
+        // 模型和贴图都找到了, 只是 GUI 视角下没有可见的面 (游戏里也是空的)
+        if (!rendered && layers.length > 0) return await this.emptyIcon(size);
       }
       if (!rendered) return undefined;
       await fs.mkdir(path.dirname(output), { recursive: true });

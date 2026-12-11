@@ -18,7 +18,7 @@ import type {
 } from "../model.js";
 import { isNumberProviderScalar } from "../number-provider/schema.js";
 import { validateSchemaNumberProviders } from "../number-provider/validation.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import {
   isValidRegistryDiscriminator,
   localRegistryDiscriminator,
@@ -98,11 +98,7 @@ function field(
 }
 
 function booleanValue(value: unknown): boolean | undefined {
-  try {
-    return craftEngineBoolean(value);
-  } catch {
-    return undefined;
-  }
+  return tryCraftEngineBoolean(value);
 }
 
 function isBoolean(value: unknown): boolean {

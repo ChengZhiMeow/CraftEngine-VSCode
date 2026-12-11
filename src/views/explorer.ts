@@ -373,7 +373,14 @@ export class CraftEngineResourceExplorer
     this.requestedIcons.add(key);
     const index = this.support.manager.index;
     void this.support.icons
-      .iconForItem(item, index.resources, index.generation, 32, index.blocks)
+      .iconForItem(
+        item,
+        index.resources,
+        index.generation,
+        32,
+        index.blocks,
+        "background",
+      )
       .then(
         (uri) => {
           this.iconResults.set(key, { item, generation: index.generation, uri });

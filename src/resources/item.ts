@@ -209,7 +209,7 @@ function collectImplicitItemModel(
   );
 }
 
-function collectItemGeneratedModels(
+export function collectItemGeneratedModels(
   item: ItemDefinition,
   generatedModels: Map<string, unknown>,
 ): void {
@@ -312,9 +312,9 @@ function exists(
 ): boolean {
   if (preferredResource(resources, item.source.pack.resourcesRoot, kind, id))
     return true;
-  if (kind === "model") return vanilla.models.has(id);
+  if (kind === "model") return vanilla.hasModel(id);
   if (kind === "texture") {
-    if (vanilla.textures.has(id)) return true;
+    if (vanilla.hasTexture(id)) return true;
     const trim =
       /^minecraft:trims\/items\/(helmet|chestplate|leggings|boots)_trim_(.+)$/u.exec(
         id,
@@ -325,7 +325,7 @@ function exists(
       vanilla.textures.has(`minecraft:trims/items/${trim[1]}_trim`)
     );
   }
-  return vanilla.itemModels.has(id);
+  return vanilla.hasItemModel(id);
 }
 
 async function validateModelGraph(
@@ -353,7 +353,7 @@ async function validateModelGraph(
     );
     return;
   }
-  if (visited.has(startingModel) || vanilla.models.has(startingModel)) return;
+  if (visited.has(startingModel) || vanilla.hasModel(startingModel)) return;
   let model = references.generatedModels.get(startingModel);
   if (model === undefined) {
     const file = preferredResource(

@@ -24,6 +24,9 @@ interface VanillaCatalogJson {
   readonly itemModels: readonly string[];
   readonly models: readonly string[];
   readonly textures: readonly string[];
+  readonly legacyItemModels?: readonly string[];
+  readonly legacyModels?: readonly string[];
+  readonly legacyTextures?: readonly string[];
   readonly registries: Readonly<Record<string, readonly string[]>>;
   readonly defaultComponents: Readonly<Record<string, unknown>>;
   readonly blockStates: Readonly<Record<string, VanillaBlockStateReport>>;
@@ -62,6 +65,9 @@ export class VanillaCatalog {
   public readonly itemModels: ReadonlySet<string>;
   public readonly models: ReadonlySet<string>;
   public readonly textures: ReadonlySet<string>;
+  private readonly legacyItemModels: ReadonlySet<string>;
+  private readonly legacyModels: ReadonlySet<string>;
+  private readonly legacyTextures: ReadonlySet<string>;
   public readonly components: readonly string[];
   public readonly attributes: readonly string[];
   public readonly effects: readonly string[];
@@ -82,6 +88,9 @@ export class VanillaCatalog {
     this.itemModels = new Set(data.itemModels);
     this.models = new Set(data.models);
     this.textures = new Set(data.textures);
+    this.legacyItemModels = new Set(data.legacyItemModels);
+    this.legacyModels = new Set(data.legacyModels);
+    this.legacyTextures = new Set(data.legacyTextures);
     this.components = data.registries["minecraft:data_component_type"] ?? [];
     this.attributes = data.registries["minecraft:attribute"] ?? [];
     this.effects = data.registries["minecraft:mob_effect"] ?? [];
@@ -95,6 +104,19 @@ export class VanillaCatalog {
     this.registries = data.registries;
     this.defaultComponents = data.defaultComponents;
     this.blockStates = new VanillaBlockStateCatalog(data.blockStates);
+  }
+
+  // 旧版客户端仍有的资源也算存在
+  public hasTexture(id: string): boolean {
+    return this.textures.has(id) || this.legacyTextures.has(id);
+  }
+
+  public hasModel(id: string): boolean {
+    return this.models.has(id) || this.legacyModels.has(id);
+  }
+
+  public hasItemModel(id: string): boolean {
+    return this.itemModels.has(id) || this.legacyItemModels.has(id);
   }
 }
 
@@ -258,6 +280,9 @@ export class MinecraftCatalog {
       itemModels: strings(value.itemModels),
       models: strings(value.models),
       textures: strings(value.textures),
+      legacyItemModels: strings(value.legacyItemModels),
+      legacyModels: strings(value.legacyModels),
+      legacyTextures: strings(value.legacyTextures),
       registries,
       defaultComponents: isRecord(value.defaultComponents)
         ? value.defaultComponents

@@ -29,7 +29,7 @@ function exists(
 ): boolean {
   if (preferredResource(resources, block.source.pack.resourcesRoot, kind, id))
     return true;
-  return kind === "texture" ? vanilla.textures.has(id) : vanilla.models.has(id);
+  return kind === "texture" ? vanilla.hasTexture(id) : vanilla.hasModel(id);
 }
 
 async function validateModel(
@@ -42,7 +42,7 @@ async function validateModel(
   issues: CoreIssue[],
   visiting: readonly string[] = [],
 ): Promise<void> {
-  if (vanilla.models.has(modelId) || generated.has(modelId)) return;
+  if (vanilla.hasModel(modelId) || generated.has(modelId)) return;
   if (visiting.includes(modelId)) {
     issues.push(
       issue(

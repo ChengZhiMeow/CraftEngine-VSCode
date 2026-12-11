@@ -2,7 +2,7 @@ import type { ConfigurationCandidateInput, ResourceKind } from "../model.js";
 import type { CoreIssue } from "../../diagnostics/model.js";
 import { isRecord } from "../../util/records.js";
 import { canonicalPath } from "../../util/paths.js";
-import { craftEngineBoolean } from "./packMetadata.js";
+import { tryCraftEngineBoolean } from "./packMetadata.js";
 import { Messages } from "../../messages.js";
 import type { CraftEngineCanonicalSectionType } from "../registry/sectionRegistry.js";
 
@@ -52,25 +52,23 @@ function booleanField(
 ): boolean | undefined {
   if (!isRecord(candidate.value) || !Object.hasOwn(candidate.value, field))
     return undefined;
-  try {
-    return craftEngineBoolean(candidate.value[field]);
-  } catch {
-    issues.push({
-      code: `invalid-id-section-${field}`,
-      message: Messages.src.config.parsing.idSectionSemantics.text0001(
-        ID_SECTION_PARSER_FAMILY_BY_RESOURCE_KIND[candidate.kind],
-        candidate.rawId,
-        field,
-      ),
-      severity: "error",
-      uri: candidate.source.uri,
-      range:
-        candidate.source.fieldValueRanges.get(field) ??
-        candidate.source.fieldKeyRanges.get(field) ??
-        candidate.source.entryRange,
-    });
-    return undefined;
-  }
+  const parsed = tryCraftEngineBoolean(candidate.value[field]);
+  if (parsed !== undefined) return parsed;
+  issues.push({
+    code: `invalid-id-section-${field}`,
+    message: Messages.src.config.parsing.idSectionSemantics.text0001(
+      ID_SECTION_PARSER_FAMILY_BY_RESOURCE_KIND[candidate.kind],
+      candidate.rawId,
+      field,
+    ),
+    severity: "error",
+    uri: candidate.source.uri,
+    range:
+      candidate.source.fieldValueRanges.get(field) ??
+      candidate.source.fieldKeyRanges.get(field) ??
+      candidate.source.entryRange,
+  });
+  return undefined;
 }
 
   // 同一资源目录里有禁用项时, CE 会停止读取这一类配置

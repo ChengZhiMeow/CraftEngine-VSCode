@@ -2,7 +2,7 @@
   "name": "craftengine-yaml",
   "displayName": "CraftEngine",
   "description": "橙汁喵开发的 CraftEngine 配置预览引擎",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "author": "ChengZhiMeow",
   "publisher": "ChengZhiMeow",
   "license": "MIT",
@@ -163,28 +163,6 @@
       }
     ],
     "menus": {
-      "editor/context": [
-        {
-          "command": "craftengineYaml.previewImage",
-          "when": "editorLangId == yaml",
-          "group": "navigation@20"
-        },
-        {
-          "command": "craftengineYaml.rebuildIndex",
-          "when": "editorLangId == yaml",
-          "group": "navigation@30"
-        },
-        {
-          "command": "craftengineYaml.showExpandedTemplate",
-          "when": "editorLangId == yaml && resourceScheme == file",
-          "group": "navigation@21"
-        },
-        {
-          "command": "craftengineYaml.composePreview",
-          "when": "editorLangId == yaml && resourceScheme == file",
-          "group": "navigation@22"
-        }
-      ],
       "editor/title": [
         {
           "command": "craftengineYaml.rebuildIndex",

@@ -3,7 +3,7 @@ import {
   blockGenerationTextureSlotFields,
   blockListItemField,
 } from "../block/schema.js";
-import { craftEngineBoolean } from "../parsing/packMetadata.js";
+import { tryCraftEngineBoolean } from "../parsing/packMetadata.js";
 import { evaluateExpression } from "../expression/evaluator.js";
 import {
   furnitureFieldsForContext,
@@ -178,12 +178,8 @@ function itemConditionalFields(
     context.siblingValues.get("type"),
   )?.name;
   const required = new Set<string>();
-  let all: boolean;
-  try {
-    all = craftEngineBoolean(context.siblingValues.get("all"));
-  } catch {
-    all = false;
-  }
+  const all =
+    tryCraftEngineBoolean(context.siblingValues.get("all")) ?? false;
   if (type === "remove_potion_effect" && !all) required.add("potion_effect");
   if (type === "remove_cooldown" && !all) required.add("id");
   if (type === "set_variable" && !context.siblingValues.has("number"))
