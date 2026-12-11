@@ -64,23 +64,24 @@ export class CraftEngineCodeLensProvider
   // 索引还没建好时先不显示, 建好后刷新一次.
   private referenceLenses(document: vscode.TextDocument): vscode.CodeLens[] {
     if (!this.symbols) return [];
-    const index = this.symbols.readyIndex();
-    if (!index) {
-      if (!this.waitingForSymbols) {
-        this.waitingForSymbols = true;
-        this.symbols.index().then(
-          () => {
-            this.waitingForSymbols = false;
-            this.emitter.fire();
-          },
-          (error: unknown) => {
-            this.waitingForSymbols = false;
-            console.error("[CraftEngine] 引用索引构建失败", error);
-          },
-        );
-      }
-      return [];
+    const index = this.symbols.readyIndexFor(document);
+    // 当前代际还没建好: 先用旧索引 (文件内容没变时) 显示, 后台把新的建出来;
+    // 只有建成功才刷新, 失败时不刷新, 免得刷新 -> 重试 -> 刷新 形成循环
+    if (!this.symbols.readyIndex() && !this.waitingForSymbols) {
+      this.waitingForSymbols = true;
+      const symbols = this.symbols;
+      symbols.index().then(
+        () => {
+          this.waitingForSymbols = false;
+          if (symbols.readyIndex()) this.emitter.fire();
+        },
+        (error: unknown) => {
+          this.waitingForSymbols = false;
+          console.error("[CraftEngine] 引用索引构建失败", error);
+        },
+      );
     }
+    if (!index) return [];
     const lenses: vscode.CodeLens[] = [];
     const seen = new Set<string>();
     for (const site of index.byUri.get(document.uri.toString()) ?? []) {

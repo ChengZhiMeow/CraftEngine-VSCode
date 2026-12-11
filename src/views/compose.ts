@@ -158,6 +158,9 @@ html,body{margin:0;background:var(--vscode-editor-background);color:var(--vscode
 body{padding:14px 18px 30px}h1{font-size:16px;margin:0 0 4px}.muted{color:var(--vscode-descriptionForeground)}
 textarea{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;font:13px/1.5 var(--vscode-editor-font-family);color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#8884);border-radius:3px;padding:6px 8px}
 button,select,input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#8884);border-radius:3px;padding:2px 8px}
+select option,select optgroup{color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background)}
+body.vscode-dark select,body.vscode-high-contrast select{color-scheme:dark}
+body.vscode-light select,body.vscode-high-contrast-light select{color-scheme:light}
 button{cursor:pointer;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}
 .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
 .stage{overflow:auto;border:1px solid var(--vscode-widget-border,#8884);border-radius:6px;padding:10px;margin:8px 0;max-height:70vh}

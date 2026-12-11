@@ -1,9 +1,11 @@
+import { promises as fs } from "node:fs";
+
 import * as vscode from "vscode";
 
 import { Messages } from "../messages.js";
 
-import type { CoreIssue } from "../diagnostics/model.js";
-import { rangeAt } from "../util/vscode/range.js";
+import type { CoreIssue, TextRange } from "../diagnostics/model.js";
+import { rangeAt, TextPositions } from "../util/vscode/range.js";
 import type { WorkspaceIndex } from "./model.js";
 
 function diagnosticSeverity(
@@ -19,15 +21,29 @@ function diagnosticSeverity(
   }
 }
 
-async function documentForUri(
-  uri: vscode.Uri,
-): Promise<vscode.TextDocument | undefined> {
+interface PositionSource {
+  rangeAt(range: TextRange): vscode.Range;
+}
+
+// 换算诊断位置只用索引里的文本 (诊断偏移就是相对它的), 没有时直接读盘.
+// 不能调用 openTextDocument: 打开文档会触发 onDidOpenTextDocument -> 全量重建 -> 再次发布诊断,
+// 之后 VS Code 回收这些文档又触发 onDidCloseTextDocument -> 再重建, 形成后台无限重建
+async function positionSource(
+  uriText: string,
+  index: WorkspaceIndex,
+): Promise<PositionSource | undefined> {
+  const indexed = index.parsedFiles.get(uriText)?.text;
+  if (indexed !== undefined) return new TextPositions(indexed);
   const open = vscode.workspace.textDocuments.find(
-    (document) => document.uri.toString() === uri.toString(),
+    (document) => document.uri.toString() === uriText,
   );
-  if (open) return open;
+  if (open) return { rangeAt: (range) => rangeAt(open, range) };
+  const uri = vscode.Uri.parse(uriText);
+  if (uri.scheme !== "file") return undefined;
   try {
-    return await vscode.workspace.openTextDocument(uri);
+    let text = await fs.readFile(uri.fsPath, "utf8");
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+    return new TextPositions(text);
   } catch {
     return undefined;
   }
@@ -48,12 +64,12 @@ export function resetPublishedDiagnostics(
   collection.clear();
 }
 
-function issueSignature(issues: readonly CoreIssue[]): string {
-  const version =
-    vscode.workspace.textDocuments.find(
-      (document) => document.uri.toString() === issues[0]?.uri,
-    )?.version ?? "closed";
-  return `${version}\u0000${JSON.stringify(issues)}`;
+// 偏移相同但换行位置变了时行列也会变, 所以签名里带上索引文本的长度与行数
+function issueSignature(issues: readonly CoreIssue[], index: WorkspaceIndex): string {
+  const text = index.parsedFiles.get(issues[0]?.uri ?? "")?.text;
+  const shape =
+    text === undefined ? "disk" : `${text.length}:${text.split("\n").length}`;
+  return `${shape}\u0000${JSON.stringify(issues)}`;
 }
 
 export async function publishWorkspaceDiagnostics(
@@ -78,27 +94,26 @@ export async function publishWorkspaceDiagnostics(
     published.delete(uriText);
   }
   for (const [uriText, issues] of grouped) {
-    const signature = issueSignature(issues);
+    const signature = issueSignature(issues, index);
     if (published.get(uriText) === signature) continue;
     published.set(uriText, signature);
     const uri = vscode.Uri.parse(uriText);
-    const document = await documentForUri(uri);
+    const document = await positionSource(uriText, index);
     if (!document) {
       collection.delete(uri);
       continue;
     }
-    if (!document) continue;
-    const relatedDocuments = new Map<string, vscode.TextDocument>();
+    const relatedDocuments = new Map<string, PositionSource>();
     for (const related of issues.flatMap((issue) => issue.related ?? [])) {
       if (relatedDocuments.has(related.uri)) continue;
-      const target = await documentForUri(vscode.Uri.parse(related.uri));
+      const target = await positionSource(related.uri, index);
       if (target) relatedDocuments.set(related.uri, target);
     }
     collection.set(
       uri,
       issues.map((core) => {
         const diagnostic = new vscode.Diagnostic(
-          rangeAt(document, core.range),
+          document.rangeAt(core.range),
           core.message,
           diagnosticSeverity(core.severity),
         );
@@ -112,7 +127,7 @@ export async function publishWorkspaceDiagnostics(
               new vscode.Location(
                 targetUri,
                 targetDocument
-                  ? rangeAt(targetDocument, related.range)
+                  ? targetDocument.rangeAt(related.range)
                   : new vscode.Range(0, 0, 0, 0),
               ),
               related.message,

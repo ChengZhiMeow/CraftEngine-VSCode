@@ -1,3 +1,5 @@
+import { promises as fs } from "node:fs";
+
 import * as vscode from "vscode";
 
 import { Messages } from "../messages.js";
@@ -18,7 +20,8 @@ import {
   makeIdentifier,
   splitIdentifier,
 } from "../util/identifiers.js";
-import { rangeAt } from "../util/vscode/range.js";
+import type { TextRange } from "../diagnostics/model.js";
+import { rangeAt, TextPositions } from "../util/vscode/range.js";
 import type { LanguageEntry } from "../config/text/languageCatalog.js";
 import type { CraftEngineWorkspaceIndex } from "../workspace/index.js";
 import type { WorkspaceTextCatalog } from "./text/workspaceCatalog.js";
@@ -33,23 +36,27 @@ export interface ResolvedSymbol {
   readonly group: SymbolGroup;
 }
 
-async function documentFor(
-  uri: string,
-  cache: Map<string, vscode.TextDocument | undefined>,
-): Promise<vscode.TextDocument | undefined> {
-  if (cache.has(uri)) return cache.get(uri);
-  let document = vscode.workspace.textDocuments.find(
-    (candidate) => candidate.uri.toString() === uri,
-  );
-  if (!document) {
-    try {
-      document = await vscode.workspace.openTextDocument(vscode.Uri.parse(uri));
-    } catch {
-      document = undefined;
-    }
-  }
-  cache.set(uri, document);
-  return document;
+interface SiteDocument {
+  readonly uri: vscode.Uri;
+  rangeAt(range: TextRange): vscode.Range;
+  slice(range: TextRange): string;
+}
+
+function openSiteDocument(document: vscode.TextDocument): SiteDocument {
+  return {
+    uri: document.uri,
+    rangeAt: (range) => rangeAt(document, range),
+    slice: (range) => document.getText(rangeAt(document, range)),
+  };
+}
+
+function textSiteDocument(uri: vscode.Uri, text: string): SiteDocument {
+  const positions = new TextPositions(text);
+  return {
+    uri,
+    rangeAt: (range) => positions.rangeAt(range),
+    slice: (range) => positions.slice(range),
+  };
 }
 
 // 引用、重命名、引用计数与未使用诊断共用的一份按代际缓存的符号索引
@@ -61,6 +68,9 @@ export class CraftEngineSymbolService
   private cachedEntries: Promise<readonly LanguageEntry[]> | undefined;
   // 当前代际已经建好的索引; 还在构建或构建失败时为 undefined
   private settled: { generation: number; index: SymbolIndex } | undefined;
+  // 最近一次成功的索引, 当前代际构建失败时兜底
+  private lastGood: SymbolIndex | undefined;
+  private failedGeneration = -1;
 
   public constructor(
     private readonly workspaceIndex: CraftEngineWorkspaceIndex,
@@ -75,22 +85,41 @@ export class CraftEngineSymbolService
       snapshot.generation === this.cachedGeneration
     )
       return this.cached;
+    // 同一代际已经失败过就不再反复重试 (CodeLens 刷新会不停触发), 等下一次重建
+    if (this.failedGeneration === snapshot.generation && this.lastGood)
+      return Promise.resolve(this.lastGood);
     const entries = this.textCatalogs
       .workspaceLanguageEntries()
       .catch((): readonly LanguageEntry[] => []);
-    const promise = entries.then((languageEntries) =>
-      buildSymbolIndex({ index: snapshot, languageEntries }),
-    );
-    this.cachedGeneration = snapshot.generation;
+    const generation = snapshot.generation;
+    // 构建失败不能把失败结果缓存下来 (否则引用、重命名、计数会一直失效到下次编辑);
+    // 有上一次建好的索引就先用它, 下次调用再重试
+    const promise = entries
+      .then((languageEntries) =>
+        buildSymbolIndex({ index: snapshot, languageEntries }),
+      )
+      .then(
+        (index) => {
+          if (this.cachedGeneration === generation) {
+            this.settled = { generation, index };
+            this.lastGood = index;
+          }
+          return index;
+        },
+        (error: unknown) => {
+          console.error("[CraftEngine] 引用索引构建失败", error);
+          if (this.cachedGeneration === generation) {
+            this.cached = undefined;
+            this.cachedGeneration = -1;
+            this.failedGeneration = generation;
+          }
+          if (this.lastGood) return this.lastGood;
+          throw error;
+        },
+      );
+    this.cachedGeneration = generation;
     this.cachedEntries = entries;
     this.cached = promise;
-    const generation = snapshot.generation;
-    promise.then(
-      (index) => {
-        if (this.cachedGeneration === generation) this.settled = { generation, index };
-      },
-      () => undefined,
-    );
     return promise;
   }
 
@@ -99,6 +128,17 @@ export class CraftEngineSymbolService
     const settled = this.settled;
     return settled && settled.generation === this.workspaceIndex.index.generation
       ? settled.index
+      : undefined;
+  }
+
+  // 给单个文档用: 当前代际还没建好时, 只要这个文件的内容与上一次成功的索引一致就继续用旧索引,
+  // 避免每次重建 (打开文件、打开预览等) 期间引用计数整体消失
+  public readyIndexFor(document: vscode.TextDocument): SymbolIndex | undefined {
+    const ready = this.readyIndex();
+    if (ready) return ready;
+    const stale = this.lastGood;
+    return stale?.texts?.get(document.uri.toString())?.text === document.getText()
+      ? stale
       : undefined;
   }
 
@@ -123,21 +163,48 @@ export class CraftEngineSymbolService
     return group ? { index, site, group } : undefined;
   }
 
+  // 引用所在文件: 已打开的用编辑器文档, 其余用索引里的文本或直接读盘, 不调用 openTextDocument
+  private async documentFor(
+    uri: string,
+    cache: Map<string, SiteDocument | undefined>,
+  ): Promise<SiteDocument | undefined> {
+    if (cache.has(uri)) return cache.get(uri);
+    let result: SiteDocument | undefined;
+    const open = vscode.workspace.textDocuments.find(
+      (candidate) => candidate.uri.toString() === uri,
+    );
+    if (open) result = openSiteDocument(open);
+    else {
+      const parsed = vscode.Uri.parse(uri);
+      const indexed = this.workspaceIndex.index.parsedFiles.get(uri)?.text;
+      if (indexed !== undefined) result = textSiteDocument(parsed, indexed);
+      else if (parsed.scheme === "file") {
+        try {
+          let text = await fs.readFile(parsed.fsPath, "utf8");
+          if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+          result = textSiteDocument(parsed, text);
+        } catch {
+          result = undefined;
+        }
+      }
+    }
+    cache.set(uri, result);
+    return result;
+  }
+
   public async locations(
     sites: readonly SymbolSite[],
   ): Promise<vscode.Location[]> {
-    const documents = new Map<string, vscode.TextDocument | undefined>();
+    const documents = new Map<string, SiteDocument | undefined>();
     const seen = new Set<string>();
     const locations: vscode.Location[] = [];
     for (const site of sites) {
       const key = `${site.uri}\u0000${site.range.start}\u0000${site.range.end}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      const document = await documentFor(site.uri, documents);
+      const document = await this.documentFor(site.uri, documents);
       if (!document) continue;
-      locations.push(
-        new vscode.Location(document.uri, rangeAt(document, site.range)),
-      );
+      locations.push(new vscode.Location(document.uri, document.rangeAt(site.range)));
     }
     return locations;
   }
@@ -220,22 +287,22 @@ export class CraftEngineSymbolService
       throw new Error(Messages.src.providers.refactor.conflict(label, newId));
 
     const edit = new vscode.WorkspaceEdit();
-    const documents = new Map<string, vscode.TextDocument | undefined>();
+    const documents = new Map<string, SiteDocument | undefined>();
     const edited = new Set<string>();
     let skipped = 0;
     const apply = async (site: SymbolSite): Promise<boolean> => {
       const key = `${site.uri}\u0000${site.range.start}\u0000${site.range.end}`;
       if (edited.has(key)) return true;
       if (site.readonly) return false;
-      const target = await documentFor(site.uri, documents);
+      const target = await this.documentFor(site.uri, documents);
       if (!target) return false;
-      const text = target.getText(rangeAt(target, site.range));
+      const text = target.slice(site.range);
       const replacement = symbolTextEdit(site, text, newId);
       if (!replacement) return false;
       edited.add(key);
       edit.replace(
         target.uri,
-        rangeAt(target, {
+        target.rangeAt({
           start: site.range.start + replacement.start,
           end: site.range.start + replacement.end,
         }),

@@ -21,7 +21,9 @@ import { isRecord, isUnknownArray } from "../../util/records.js";
 import { PLAYER_SKIN_PNG } from "../shared/playerSkin.js";
 
 const ICON_SIZE = 32;
-const ICON_RENDERER_REVISION = "7";
+const ICON_RENDERER_REVISION = "8";
+// 资源纪元只在本次会话内有意义, 磁盘上的工作区图标按会话区分
+const ICON_SESSION = `${process.pid}:${Date.now()}`;
 
 type Vector3 = [number, number, number];
 type Vector2 = [number, number];
@@ -519,6 +521,69 @@ function multiplyColor(
   ];
 }
 
+const DIRECTION_VECTORS: Readonly<Record<string, Vector3>> = {
+  down: [0, -1, 0],
+  up: [0, 1, 0],
+  north: [0, 0, -1],
+  south: [0, 0, 1],
+  west: [-1, 0, 0],
+  east: [1, 0, 0],
+};
+
+function faceNormal(points: readonly Vector3[]): Vector3 {
+  const [a, b, c] = points;
+  if (!a || !b || !c) return [0, 0, 0];
+  const u: Vector3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const v: Vector3 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  return [
+    u[1] * v[2] - u[2] * v[1],
+    u[2] * v[0] - u[0] * v[2],
+    u[0] * v[1] - u[1] * v[0],
+  ];
+}
+
+function dominantDirection([x, y, z]: Vector3): string {
+  const ax = Math.abs(x);
+  const ay = Math.abs(y);
+  const az = Math.abs(z);
+  if (ay >= ax && ay >= az) return y >= 0 ? "up" : "down";
+  if (ax >= az) return x >= 0 ? "east" : "west";
+  return z >= 0 ? "south" : "north";
+}
+
+// 物品在 GUI 中开启背面剔除, 明暗按变换后的实际朝向计算 (潜影盒等翻转过的模型顶面要亮);
+// 返回 undefined 表示这个面背对镜头, 不画
+function faceShade(
+  raw: readonly Vector3[],
+  local: readonly Vector3[],
+  gui: readonly Vector3[],
+  direction: string,
+  guiLight: string,
+  shadeOverride?: string,
+): number | undefined {
+  const expected = DIRECTION_VECTORS[direction];
+  const rawNormal = faceNormal(raw);
+  const sign =
+    expected &&
+    rawNormal[0] * expected[0] + rawNormal[1] * expected[1] + rawNormal[2] * expected[2] < 0
+      ? -1
+      : 1;
+  const viewNormal = faceNormal(gui);
+  if (viewNormal[2] * sign < -1e-9) return undefined;
+  if (shadeOverride) return shadeFor(shadeOverride, guiLight);
+  const localNormal = faceNormal(local);
+  if (localNormal.every((value) => Math.abs(value) < 1e-12))
+    return shadeFor(direction, guiLight);
+  return shadeFor(
+    dominantDirection([
+      localNormal[0] * sign,
+      localNormal[1] * sign,
+      localNormal[2] * sign,
+    ]),
+    guiLight,
+  );
+}
+
 function shadeFor(direction: string, guiLight: string): number {
   if (guiLight === "front") return 1;
   if (direction === "up") return 1;
@@ -828,13 +893,18 @@ function drawEntityFace(
   )[direction];
   if (!rectangle) return;
   const uvs = entityAtlasUvs(texture, rectangle);
-  const projected = entityFaceVertices(direction, from, to).map(
-    (point, index): ProjectedVertex => {
-      const posed = partTransformation ? partTransformation(point) : point;
-      const transformed = transformForGui(
-        transformLayerPoint(posed, localTransformations),
-        transform,
-      );
+  const raw = entityFaceVertices(direction, from, to);
+  const local = raw.map((point) =>
+    transformLayerPoint(
+      partTransformation ? partTransformation(point) : point,
+      localTransformations,
+    ),
+  );
+  const gui = local.map((point) => transformForGui(point, transform));
+  const shade = faceShade(raw, local, gui, direction, guiLight);
+  if (shade === undefined) return;
+  const projected = gui.map(
+    (transformed, index): ProjectedVertex => {
       const uv = uvs[index] ?? [0, 0];
       return {
         x: target.width / 2 + (transformed[0] * target.width * 7) / 16,
@@ -847,7 +917,6 @@ function drawEntityFace(
   );
   const [first, second, third, fourth] = projected;
   if (!first || !second || !third || !fourth) return;
-  const shade = shadeFor(direction, guiLight);
   drawTriangle(
     target,
     depthBuffer,
@@ -910,7 +979,30 @@ export class MaterialIconService {
   public constructor(
     private readonly assets: VanillaAssetStore,
     private readonly storageUri: vscode.Uri,
-  ) {}
+  ) {
+    // 工作区物品图标只在本次会话有效, 清掉以前会话 (旧版本按代际) 堆积的文件
+    this.workspaceCleanup = fs
+      .rm(path.join(storageUri.fsPath, "workspace-item-icons"), {
+        recursive: true,
+        force: true,
+      })
+      .catch(() => undefined);
+  }
+
+  // 清理完成前不写工作区图标, 免得刚生成的图标被删掉
+  private readonly workspaceCleanup: Promise<void>;
+
+  // 原版 GUI 贴图 (容器背景、槽位、进度条等), 读取失败返回空串
+  public async vanillaTextureDataUrl(textureId: string): Promise<string> {
+    try {
+      const bytes = await fs.readFile(
+        await this.assets.resource(makeIdentifier(textureId, "minecraft"), "texture"),
+      );
+      return `data:image/png;base64,${bytes.toString("base64")}`;
+    } catch {
+      return "";
+    }
+  }
 
   public async icon(itemId: string, size = ICON_SIZE): Promise<vscode.Uri> {
     const normalizedSize = Math.max(8, Math.round(size));
@@ -1003,10 +1095,37 @@ export class MaterialIconService {
     return generated;
   }
 
+  // 资源文件目录只在资源文件有变化时才换新对象, 生成的模型按内容签名:
+  // 图标缓存不能按索引代际失效, 否则每次编辑/打开文件都要把所有自定义物品图标重新光栅化一遍
+  private readonly resourceEpochs = new WeakMap<ResourceFileCatalog, number>();
+  private nextResourceEpoch = 0;
+  private readonly generatedSignatures = new WeakMap<ReadonlyMap<string, unknown>, string>();
+
+  private resourceEpoch(resources: ResourceFileCatalog): number {
+    let epoch = this.resourceEpochs.get(resources);
+    if (epoch === undefined) {
+      epoch = (this.nextResourceEpoch += 1);
+      this.resourceEpochs.set(resources, epoch);
+    }
+    return epoch;
+  }
+
+  private generatedSignature(models: ReadonlyMap<string, unknown> | undefined): string {
+    if (!models || models.size === 0) return "";
+    let signature = this.generatedSignatures.get(models);
+    if (signature === undefined) {
+      signature = createHash("sha1")
+        .update(JSON.stringify([...models].sort(([left], [right]) => (left < right ? -1 : 1))))
+        .digest("hex");
+      this.generatedSignatures.set(models, signature);
+    }
+    return signature;
+  }
+
   public async iconForItem(
     item: ItemDefinition,
     resources: ResourceFileCatalog,
-    generation: number,
+    _generation: number,
     size = ICON_SIZE,
     blocks?: readonly BlockDefinition[],
   ): Promise<vscode.Uri> {
@@ -1018,6 +1137,7 @@ export class MaterialIconService {
       item.itemModel === undefined
     )
       return this.sizedVanillaIcon(item.clientBoundMaterial, normalizedSize);
+    const generatedModels = this.generatedModelsFor(item, blocks);
     const identity = JSON.stringify({
       id: item.id,
       material: item.clientBoundMaterial,
@@ -1026,7 +1146,9 @@ export class MaterialIconService {
       legacyModel: item.legacyModel,
       textures: item.textures,
       root: canonicalPath(item.source.pack.resourcesRoot),
-      generation,
+      session: ICON_SESSION,
+      resources: this.resourceEpoch(resources),
+      generated: this.generatedSignature(generatedModels),
       size: normalizedSize,
     });
     const digest = createHash("sha1").update(identity).digest("hex");
@@ -1035,7 +1157,7 @@ export class MaterialIconService {
     if (cached) return cached;
     const icon =
       (await this.resolveWorkspaceIcon(
-        { key, item, resources, ...generatedModelSource(this.generatedModelsFor(item, blocks)) },
+        { key, item, resources, ...generatedModelSource(generatedModels) },
         digest,
         normalizedSize,
       )) ?? (await this.missingIcon(normalizedSize));
@@ -1135,6 +1257,7 @@ export class MaterialIconService {
     size: number,
   ): Promise<vscode.Uri | undefined> {
     try {
+      await this.workspaceCleanup;
       const output = this.workspaceOutputPath(source.item.id, digest, size);
       if (await fs.access(output).then(() => true, () => false))
         return vscode.Uri.file(output);
@@ -1260,15 +1383,28 @@ export class MaterialIconService {
           : defaultUv(direction, from, to);
         const uvs = rotatedUv(rawUv, rawFace.rotation);
         const transform = model.display.gui;
-        const projected = faceVertices(direction, from, to).map(
-          (point, index): ProjectedVertex => {
-            const transformed = transformForGui(
-              transformLayerPoint(
-                rotateElement(point, rawElement.rotation),
-                layer.transformations,
-              ),
-              transform,
-            );
+        const raw = faceVertices(direction, from, to);
+        const local = raw.map((point) =>
+          transformLayerPoint(
+            rotateElement(point, rawElement.rotation),
+            layer.transformations,
+          ),
+        );
+        const gui = local.map((point) => transformForGui(point, transform));
+        // 26.3+ shade_direction_override 指定按哪个方向计算明暗
+        const shade = faceShade(
+          raw,
+          local,
+          gui,
+          direction,
+          model.guiLight,
+          typeof rawElement.shade_direction_override === "string"
+            ? rawElement.shade_direction_override
+            : undefined,
+        );
+        if (shade === undefined) continue;
+        const projected = gui.map(
+          (transformed, index): ProjectedVertex => {
             const uv = uvs[index] ?? [0, 0];
             return {
               x: target.width / 2 + (transformed[0] * target.width * 7) / 16,
@@ -1286,13 +1422,6 @@ export class MaterialIconService {
           Number.isInteger(tintIndex) && tintIndex >= 0
             ? tintColor(layer.tints[tintIndex])
             : 0xffffff;
-        // 26.3+ shade_direction_override 指定按哪个方向计算明暗
-        const shade = shadeFor(
-          typeof rawElement.shade_direction_override === "string"
-            ? rawElement.shade_direction_override
-            : direction,
-          model.guiLight,
-        );
         drawTriangle(
           target,
           depth,

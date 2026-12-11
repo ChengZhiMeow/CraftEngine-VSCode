@@ -1,3 +1,4 @@
+import { promises as fs } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import type { PackSource, ParsedYamlFile } from "../model.js";
@@ -343,10 +344,14 @@ export class LanguageCatalog {
 
   public constructor(private readonly entries: readonly LanguageEntry[]) {
     const grouped = new Map<string, LanguageEntry[]>();
+    const canonical = new Map<string, string>();
     for (const entry of entries) {
-      const root = entry.source.pack
-        ? canonicalPath(entry.source.pack.resourcesRoot)
-        : "*";
+      const raw = entry.source.pack?.resourcesRoot;
+      let root = "*";
+      if (raw !== undefined) {
+        root = canonical.get(raw) ?? canonicalPath(raw);
+        canonical.set(raw, root);
+      }
       const values = grouped.get(root) ?? [];
       values.push(entry);
       grouped.set(root, values);
@@ -518,22 +523,88 @@ export function buildLanguageCatalog(
     options.vanillaLocale ?? "zh_cn",
   );
   return new LanguageCatalog([
-    ...(options.resourceJson ?? []).flatMap(jsonEntries),
-    ...yamlFiles.flatMap(yamlEntries),
-    ...Object.entries(options.vanillaClient ?? {}).map(
+    ...(options.resourceJson ?? []).flatMap(cachedJsonEntries),
+    ...yamlFiles.flatMap(cachedYamlEntries),
+    ...vanillaEntries(options.vanillaClient, vanillaLocale),
+  ]);
+}
+
+// 语言条目按来源缓存: 每次重建索引只重新解析真正变化过的文件,
+// 未变化的 YAML (解析缓存复用同一个 ParsedYamlFile)、lang JSON 与原版条目直接复用
+const JSON_ENTRY_CACHE = new WeakMap<LanguageJsonFile, LanguageEntry[]>();
+const YAML_ENTRY_CACHE = new WeakMap<
+  ParsedYamlFile,
+  { readonly pack: PackSource; readonly entries: LanguageEntry[] }
+>();
+const VANILLA_ENTRY_CACHE = new WeakMap<
+  Readonly<Record<string, string>>,
+  Map<string, LanguageEntry[]>
+>();
+
+function cachedJsonEntries(file: LanguageJsonFile): LanguageEntry[] {
+  let entries = JSON_ENTRY_CACHE.get(file);
+  if (!entries) {
+    entries = jsonEntries(file);
+    JSON_ENTRY_CACHE.set(file, entries);
+  }
+  return entries;
+}
+
+function cachedYamlEntries(file: ParsedLanguagePackFile): LanguageEntry[] {
+  const cached = YAML_ENTRY_CACHE.get(file.parsed);
+  if (cached && cached.pack === file.pack) return cached.entries;
+  const entries = yamlEntries(file);
+  YAML_ENTRY_CACHE.set(file.parsed, { pack: file.pack, entries });
+  return entries;
+}
+
+function vanillaEntries(
+  client: Readonly<Record<string, string>> | undefined,
+  locale: string,
+): LanguageEntry[] {
+  if (!client) return [];
+  let byLocale = VANILLA_ENTRY_CACHE.get(client);
+  if (!byLocale) {
+    byLocale = new Map();
+    VANILLA_ENTRY_CACHE.set(client, byLocale);
+  }
+  let entries = byLocale.get(locale);
+  if (!entries) {
+    entries = Object.entries(client).map(
       ([key, value]): LanguageEntry => ({
         domain: "client",
-        locale: vanillaLocale,
+        locale,
         key,
         value,
         source: {
           kind: "vanilla",
-          uri: `builtin:minecraft/${vanillaLocale}`,
+          uri: `builtin:minecraft/${locale}`,
           range: { start: 0, end: 0 },
         },
       }),
-    ),
-  ]);
+    );
+    byLocale.set(locale, entries);
+  }
+  return entries;
+}
+
+// lang JSON 按路径缓存, 用修改时间与大小 (或编辑器里未保存的文本) 判断是否需要重读
+const JSON_FILE_CACHE = new Map<
+  string,
+  { readonly stamp: string; readonly text?: string; readonly file: LanguageJsonFile }
+>();
+
+async function jsonFileStamp(
+  path: string,
+  text: string | undefined,
+): Promise<string | undefined> {
+  if (text !== undefined) return `text:${text.length}`;
+  try {
+    const stat = await fs.stat(path);
+    return `disk:${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function languageJsonFilesFromCatalog(
@@ -554,16 +625,40 @@ export async function languageJsonFilesFromCatalog(
         left.path.localeCompare(right.path),
     )) {
     const separator = file.id.indexOf(":");
+    const locale = separator < 0 ? file.id : file.id.slice(separator + 1);
+    const namespace = separator < 0 ? "minecraft" : file.id.slice(0, separator);
+    const stamp = await jsonFileStamp(file.path, file.text);
+    const cached = stamp === undefined ? undefined : JSON_FILE_CACHE.get(file.path);
+    if (
+      cached &&
+      cached.stamp === stamp &&
+      cached.text === file.text &&
+      cached.file.pack === file.pack &&
+      cached.file.locale === locale &&
+      cached.file.namespace === namespace
+    ) {
+      result.push(cached.file);
+      continue;
+    }
     try {
       const text = await readResourceText(file);
-      result.push({
+      const parsed: LanguageJsonFile = {
         uri: pathToFileURL(file.path).toString(),
-        locale: separator < 0 ? file.id : file.id.slice(separator + 1),
-        namespace: separator < 0 ? "minecraft" : file.id.slice(0, separator),
+        locale,
+        namespace,
         value: JSON.parse(text) as unknown,
         ranges: languageJsonRanges(text),
         pack: file.pack,
-      });
+      };
+      if (stamp !== undefined) {
+        if (JSON_FILE_CACHE.size > 2000) JSON_FILE_CACHE.clear();
+        JSON_FILE_CACHE.set(file.path, {
+          stamp,
+          ...(file.text === undefined ? {} : { text: file.text }),
+          file: parsed,
+        });
+      }
+      result.push(parsed);
     } catch {
       continue;
     }

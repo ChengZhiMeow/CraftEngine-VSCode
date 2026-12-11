@@ -62,6 +62,8 @@ export interface SymbolIndex {
   readonly groups: ReadonlyMap<string, SymbolGroup>;
   readonly byUri: ReadonlyMap<string, readonly SymbolSite[]>;
   readonly vanillaLanguageKeys: ReadonlySet<string>;
+  // 建索引时各文件的文本: 判断旧索引对某个文件是否仍然有效
+  readonly texts?: ReadonlyMap<string, { readonly text: string }>;
 }
 
 export interface SymbolIndexInput {
@@ -210,6 +212,62 @@ function textReferencesFor(
   return result;
 }
 
+// 跨代际的按文档缓存: 工作区每次重建都会生成新的定义对象, 按对象缓存会全部失效.
+// 定义内容只取决于文件自身文本、模板与所属包, 这三者都没变时直接复用上一次的字段引用
+interface DocumentIdReferences {
+  readonly text: string;
+  readonly context: string;
+  readonly references: readonly ConfigurationIdReference[];
+}
+
+const DOCUMENT_ID_REFERENCES = new Map<string, DocumentIdReferences>();
+let templateTexts = new Map<string, string>();
+let templateEpoch = 0;
+
+function updateTemplateEpoch(index: WorkspaceIndex): void {
+  const next = new Map<string, string>();
+  for (const template of index.templates) {
+    if (next.has(template.uri)) continue;
+    next.set(template.uri, index.parsedFiles.get(template.uri)?.text ?? "");
+  }
+  let changed = next.size !== templateTexts.size;
+  if (!changed)
+    for (const [uri, text] of next)
+      if (templateTexts.get(uri) !== text) {
+        changed = true;
+        break;
+      }
+  if (changed) {
+    templateEpoch += 1;
+    DOCUMENT_ID_REFERENCES.clear();
+  }
+  templateTexts = next;
+}
+
+function documentIdReferences(
+  index: WorkspaceIndex,
+  uri: string,
+  buckets: readonly (readonly ReferencingDefinition[])[],
+): readonly ConfigurationIdReference[] {
+  const compute = (): ConfigurationIdReference[] =>
+    buckets.flatMap((definitions, bucket) =>
+      definitions.flatMap((definition) =>
+        idReferencesFor(bucket as 0 | 1 | 2 | 3 | 4, definition),
+      ),
+    );
+  const text = index.parsedFiles.get(uri)?.text;
+  const first = buckets.find((definitions) => definitions.length > 0)?.[0];
+  if (text === undefined || !first) return compute();
+  const pack = first.source.pack;
+  const context = `${templateEpoch}\u0000${pack.namespace}\u0000${pack.resourcesRoot}\u0000${pack.active}\u0000${buckets.map((definitions) => definitions.length).join(",")}`;
+  const cached = DOCUMENT_ID_REFERENCES.get(uri);
+  if (cached && cached.text === text && cached.context === context)
+    return cached.references;
+  const references = compute();
+  DOCUMENT_ID_REFERENCES.set(uri, { text, context, references });
+  return references;
+}
+
 function referenceKind(
   kind: ConfigurationIdReference["kind"],
 ): SymbolKind | undefined {
@@ -219,6 +277,9 @@ function referenceKind(
 
 export function buildSymbolIndex(input: SymbolIndexInput): SymbolIndex {
   const { index } = input;
+  updateTemplateEpoch(index);
+  for (const uri of DOCUMENT_ID_REFERENCES.keys())
+    if (!index.documents.has(uri)) DOCUMENT_ID_REFERENCES.delete(uri);
   const sites: SymbolSite[] = [];
   const seen = new Set<string>();
   const packByUri = new Map<string, PackSource>();
@@ -228,7 +289,15 @@ export function buildSymbolIndex(input: SymbolIndexInput): SymbolIndex {
     plugin: path.dirname(root),
   }));
 
+  const rootCache = new Map<string, string>();
   const rootForUri = (uri: string): string => {
+    const cached = rootCache.get(uri);
+    if (cached !== undefined) return cached;
+    const root = resolveRoot(uri);
+    rootCache.set(uri, root);
+    return root;
+  };
+  const resolveRoot = (uri: string): string => {
     const pack = packByUri.get(uri);
     if (pack) return canonicalPath(pack.resourcesRoot);
     let filePath: string;
@@ -368,16 +437,10 @@ export function buildSymbolIndex(input: SymbolIndexInput): SymbolIndex {
       document.lootTables,
       document.genericResources,
     ];
-    buckets.forEach((definitions, bucket) => {
-      for (const definition of definitions)
-        for (const reference of idReferencesFor(
-          bucket as 0 | 1 | 2 | 3 | 4,
-          definition,
-        )) {
-          const kind = referenceKind(reference.kind);
-          if (kind) refer(kind, reference.identifier, uri, reference.range);
-        }
-    });
+    for (const reference of documentIdReferences(index, uri, buckets)) {
+      const kind = referenceKind(reference.kind);
+      if (kind) refer(kind, reference.identifier, uri, reference.range);
+    }
     for (const song of document.jukeboxSongs) {
       const range = song.source.fieldValueRanges.get("sound");
       if (range && song.sound && !song.sound.includes("${"))
@@ -466,6 +529,7 @@ export function buildSymbolIndex(input: SymbolIndexInput): SymbolIndex {
 
   return {
     generation: index.generation,
+    texts: index.parsedFiles,
     groups: mutableGroups,
     byUri,
     vanillaLanguageKeys,

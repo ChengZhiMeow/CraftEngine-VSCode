@@ -186,6 +186,18 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
     const isScript = /\.js$/iu.test(uri.path);
     // 脚本与蓝图目录快照只保存路径集合, 内容变更不影响任何索引数据
     if (kind === "change" && (isBlueprint || isScript)) return;
+    // 编辑器里打开的 YAML/JSON 一直按编辑器内容建索引, 保存时内容与索引相同,
+    // 不再为保存触发一次全量重建 (否则每次保存都会占住扩展进程, 拖慢保存)
+    if (
+      kind === "change" &&
+      /\.(?:ya?ml|json)$/iu.test(uri.path) &&
+      vscode.workspace.textDocuments.some(
+        (document) =>
+          document.uri.scheme === "file" &&
+          canonicalPath(document.uri.fsPath) === canonicalPath(uri.fsPath),
+      )
+    )
+      return;
     if (uri.path.toLowerCase().endsWith(".png"))
       this.pngCache.delete(canonicalPath(uri.fsPath));
     // ZIP 资源包 (CE 26.11) 内的资源随 ZIP 一起变化
@@ -222,15 +234,19 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
           // 全量重建要一两秒, 连续输入时等停顿再建, 不要每敲几个字就建一次
           this.scheduleRebuild(300);
       }),
+      // 打开/关闭文档只在会改变索引内容时才重建: 已索引且内容与索引一致的文件
+      // (以及 git 对比、预览等非 file 文档) 不需要重建, 否则每打开一个文件都要等一次全量重建
       vscode.workspace.onDidOpenTextDocument((document) => {
+        if (!this.affectsIndex(document)) return;
         if (document.languageId === "json") this.resourceFilesDirty = true;
-        if (document.languageId === "yaml" || document.languageId === "json")
-          this.scheduleRebuild();
+        this.scheduleRebuild();
       }),
       vscode.workspace.onDidCloseTextDocument((document) => {
-        if (document.languageId === "json") this.resourceFilesDirty = true;
-        if (document.languageId === "yaml" || document.languageId === "json")
+        void this.closeAffectsIndex(document).then((affected) => {
+          if (!affected) return;
+          if (document.languageId === "json") this.resourceFilesDirty = true;
           this.scheduleRebuild();
+        });
       }),
       vscode.workspace.onDidChangeWorkspaceFolders(() =>
         this.scheduleRebuild(),
@@ -244,6 +260,52 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
 
   public get index(): WorkspaceIndex {
     return this.current;
+  }
+
+  private indexedTextGeneration = -1;
+  private indexedTextByPath = new Map<string, string>();
+
+  // 索引里每个文件 (按规范化路径) 的文本, 与当前代际一起缓存
+  private indexedText(fsPath: string): string | undefined {
+    if (this.indexedTextGeneration !== this.current.generation) {
+      this.indexedTextGeneration = this.current.generation;
+      this.indexedTextByPath = new Map();
+      for (const [uri, parsed] of this.current.parsedFiles) {
+        try {
+          this.indexedTextByPath.set(
+            canonicalPath(vscode.Uri.parse(uri).fsPath),
+            parsed.text,
+          );
+        } catch {
+          continue;
+        }
+      }
+    }
+    return this.indexedTextByPath.get(canonicalPath(fsPath));
+  }
+
+  // 关闭时索引改回用磁盘内容: 只有编辑器里的内容 (含放弃保存的修改) 与磁盘不同才需要重建
+  private async closeAffectsIndex(document: vscode.TextDocument): Promise<boolean> {
+    if (document.uri.scheme !== "file") return false;
+    if (document.languageId !== "yaml" && document.languageId !== "json") return false;
+    const text = document.getText();
+    try {
+      let disk = await fs.readFile(document.uri.fsPath, "utf8");
+      if (disk.charCodeAt(0) === 0xfeff && text.charCodeAt(0) !== 0xfeff) disk = disk.slice(1);
+      return disk !== text;
+    } catch {
+      return true;
+    }
+  }
+
+  // 文档的打开/关闭是否会改变索引: 非 file 文档、未修改的 JSON、
+  // 以及已在索引中且内容一致的 YAML 都不会
+  private affectsIndex(document: vscode.TextDocument): boolean {
+    if (document.uri.scheme !== "file") return false;
+    if (document.languageId === "json") return document.isDirty;
+    if (document.languageId !== "yaml") return false;
+    const indexed = this.indexedText(document.uri.fsPath);
+    return indexed === undefined || indexed !== document.getText();
   }
 
   public get catalog(): WorkspaceCatalogSnapshot {
@@ -448,8 +510,12 @@ export class CraftEngineWorkspaceIndex implements vscode.Disposable {
     filePath: string,
   ): Promise<{ width: number; height: number } | undefined> {
     try {
-      const stat = await fs.stat(filePath);
       const key = canonicalPath(filePath);
+      // PNG 变化时文件监听会删掉缓存项 (见 watched), 命中缓存就不再逐张 stat:
+      // 图片多的工作区每次重建都要等几百次文件系统调用
+      const known = this.pngCache.get(key);
+      if (known) return known;
+      const stat = await fs.stat(filePath);
       const cached = this.pngCache.get(key);
       if (
         cached &&

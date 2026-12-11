@@ -168,7 +168,7 @@ export class CraftEngineItemGallery extends ViewPanel {
     return this.support.page(webview, {
       title: "物品图鉴",
       data: await this.data(),
-      style: STYLE,
+      style: STYLE + (await this.support.guiCss()),
       body: BODY,
       script: SCRIPT,
     });
@@ -212,7 +212,7 @@ body{padding-bottom:120px}
 .tile:hover{background:var(--vscode-list-hoverBackground)}
 .tile.selected{background:var(--vscode-list-activeSelectionBackground);color:var(--vscode-list-activeSelectionForeground);border-color:var(--vscode-focusBorder)}
 .tile .mc-slot{cursor:pointer}
-.tile.category .mc-slot{background:#6f7fb5;border-color:#3b4570 #c9d2f5 #c9d2f5 #3b4570}
+.tile.category .mc-slot{box-shadow:inset 0 0 0 36px rgba(72,96,200,.38)}
 .tile .name{font-size:12px;line-height:1.25;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
 .tile .sub{font-size:10px;color:var(--vscode-descriptionForeground)}
 .tile.missing .name{color:var(--vscode-editorError-foreground)}

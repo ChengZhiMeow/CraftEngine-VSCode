@@ -177,31 +177,79 @@ export class ViewSupport {
     };
   }
 
+  // 面板图标按渲染出的图标文件缓存 data URL: 图标文件本身按内容命名,
+  // 索引重建 (代际变化) 不会让没变的图标重新读盘/重新渲染
   public async iconDataUrl(rawId: string, resourcesRoot?: string, size = 32): Promise<string> {
     const id = makeIdentifier(rawId.toLowerCase(), "minecraft");
     const index = this.manager.index;
     const item = this.findItem(id, resourcesRoot);
-    const key = `${index.generation}\u0000${item?.source.uri ?? ""}\u0000${id}\u0000${size}`;
-    let pending = this.iconData.get(key);
-    if (!pending) {
-      if (this.iconData.size > 4000) this.iconData.clear();
-      pending = (async () => {
-        try {
-          const uri = item
-            ? await this.icons.iconForItem(item, index.resources, index.generation, size, index.blocks)
-            : await this.icons.icon(id, size);
-          const bytes = await fs.readFile(uri.fsPath);
-          const type = uri.fsPath.toLowerCase().endsWith(".svg")
-            ? "image/svg+xml"
-            : "image/png";
-          return `data:${type};base64,${bytes.toString("base64")}`;
-        } catch {
-          return "";
-        }
-      })();
-      this.iconData.set(key, pending);
+    try {
+      const uri = item
+        ? await this.icons.iconForItem(item, index.resources, index.generation, size, index.blocks)
+        : await this.icons.icon(id, size);
+      let pending = this.iconData.get(uri.fsPath);
+      if (!pending) {
+        if (this.iconData.size > 4000) this.iconData.clear();
+        pending = fs.readFile(uri.fsPath).then(
+          (bytes) =>
+            `data:${uri.fsPath.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "image/png"};base64,${bytes.toString("base64")}`,
+          () => "",
+        );
+        this.iconData.set(uri.fsPath, pending);
+      }
+      return await pending;
+    } catch {
+      return "";
     }
-    return pending;
+  }
+
+  private guiCssPromise: Promise<string> | undefined;
+
+  // 容器界面用的原版素材 (槽位、工作台/熔炉等背景、火焰与箭头进度条), 拼成一段 CSS;
+  // 素材缺失时对应规则不输出, 保留 BASE_STYLE 里的近似外观
+  public guiCss(): Promise<string> {
+    if (!this.guiCssPromise) {
+      const promise = this.loadGuiCss();
+      this.guiCssPromise = promise;
+      void promise.then((css) => {
+        if (!css && this.guiCssPromise === promise) this.guiCssPromise = undefined;
+      });
+    }
+    return this.guiCssPromise;
+  }
+
+  private async loadGuiCss(): Promise<string> {
+    const entries = await Promise.all(
+      Object.entries(GUI_TEXTURES).map(
+        async ([key, id]) => [key, await this.icons.vanillaTextureDataUrl(id)] as const,
+      ),
+    );
+    const textures = new Map(entries.filter(([, url]) => url !== ""));
+    if (textures.size === 0) return "";
+    const url = (key: string): string | undefined => {
+      const value = textures.get(key);
+      return value ? `url("${value}")` : undefined;
+    };
+    const rules: string[] = [];
+    const slot = url("slot");
+    if (slot)
+      rules.push(
+        `.mc-slot{background:${slot} 0 0/36px 36px no-repeat;border:0;image-rendering:pixelated}`,
+      );
+    const crafting = url("crafting");
+    if (crafting)
+      rules.push(
+        `.mc-slot.big{width:52px;height:52px;background:${crafting} -238px -60px/512px 512px no-repeat;border:0}`,
+      );
+    for (const container of ["crafting", "furnace", "smoker", "blast_furnace", "stonecutter", "smithing", "brewing"]) {
+      const image = url(container);
+      if (image) rules.push(`.gui-${container}>.bg{background-image:${image}}`);
+    }
+    for (const sprite of Object.keys(GUI_TEXTURES).filter((key) => key.includes("/"))) {
+      const image = url(sprite);
+      if (image) rules.push(`.sprite[data-sprite="${sprite}"]{background-image:${image}}`);
+    }
+    return rules.join("\n");
   }
 
   public async reveal(uri: string, offset: number, preserveFocus = false): Promise<void> {
@@ -262,6 +310,27 @@ ${options.script}</script></body></html>`;
   }
 }
 
+const GUI_TEXTURES: Readonly<Record<string, string>> = {
+  slot: "minecraft:gui/sprites/container/slot",
+  crafting: "minecraft:gui/container/crafting_table",
+  furnace: "minecraft:gui/container/furnace",
+  smoker: "minecraft:gui/container/smoker",
+  blast_furnace: "minecraft:gui/container/blast_furnace",
+  stonecutter: "minecraft:gui/container/stonecutter",
+  smithing: "minecraft:gui/container/smithing",
+  brewing: "minecraft:gui/container/brewing_stand",
+  "furnace/lit_progress": "minecraft:gui/sprites/container/furnace/lit_progress",
+  "furnace/burn_progress": "minecraft:gui/sprites/container/furnace/burn_progress",
+  "smoker/lit_progress": "minecraft:gui/sprites/container/smoker/lit_progress",
+  "smoker/burn_progress": "minecraft:gui/sprites/container/smoker/burn_progress",
+  "blast_furnace/lit_progress": "minecraft:gui/sprites/container/blast_furnace/lit_progress",
+  "blast_furnace/burn_progress": "minecraft:gui/sprites/container/blast_furnace/burn_progress",
+  "brewing_stand/brew_progress": "minecraft:gui/sprites/container/brewing_stand/brew_progress",
+  "brewing_stand/bubbles": "minecraft:gui/sprites/container/brewing_stand/bubbles",
+  "brewing_stand/fuel_length": "minecraft:gui/sprites/container/brewing_stand/fuel_length",
+  "stonecutter/recipe_selected": "minecraft:gui/sprites/container/stonecutter/recipe_selected",
+};
+
 const BASE_STYLE = `
 html,body{margin:0;padding:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font:13px/1.5 var(--vscode-font-family)}
 body{padding:14px 18px 34px;box-sizing:border-box}
@@ -269,6 +338,9 @@ h1{font-size:16px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 8px}
 .muted{color:var(--vscode-descriptionForeground)}
 .mono{font-family:var(--vscode-editor-font-family)}
 button,select,input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,var(--vscode-widget-border,#8884));border-radius:3px;padding:3px 8px}
+select option,select optgroup{color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background)}
+body.vscode-dark select,body.vscode-high-contrast select{color-scheme:dark}
+body.vscode-light select,body.vscode-high-contrast-light select{color-scheme:light}
 button{cursor:pointer;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground)}
 button:hover{background:var(--vscode-button-secondaryHoverBackground)}
 button.primary{color:var(--vscode-button-foreground);background:var(--vscode-button-background)}
@@ -285,8 +357,20 @@ img:not([src]){visibility:hidden}
 .mc-panel{display:inline-block;background:#c6c6c6;border:2px solid;border-color:#fff #555 #555 #fff;box-shadow:0 0 0 2px #000;padding:12px;border-radius:2px;color:#404040}
 .mc-slot{position:relative;width:36px;height:36px;box-sizing:border-box;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;display:inline-flex;align-items:center;justify-content:center;cursor:default}
 .mc-slot img{width:32px;height:32px;image-rendering:pixelated}
-.mc-slot.link{cursor:pointer}.mc-slot.link:hover{background:#a8a8c0}
+.mc-slot.link{cursor:pointer}.mc-slot.link:hover::after{content:"";position:absolute;left:2px;top:2px;width:32px;height:32px;background:rgba(255,255,255,.5);pointer-events:none}
+.mc-slot.big.link:hover::after{left:10px;top:10px}
 .mc-slot .count{position:absolute;right:1px;bottom:-3px;font:bold 13px/1 var(--vscode-editor-font-family);color:#fff;text-shadow:1.5px 1.5px 0 #3f3f3f}
+.gui{position:relative;display:inline-block;width:352px;height:168px;background:#c6c6c6;border-radius:6px;image-rendering:pixelated;color:#404040;vertical-align:top}
+.gui>.bg{position:absolute;left:0;top:0;width:352px;height:160px;background-repeat:no-repeat;background-size:512px 512px;background-position:0 0;image-rendering:pixelated}
+.gui>.bg.bottom{top:160px;height:8px;background-position:0 -324px}
+.gui .gtitle{position:absolute;font-size:14px;line-height:16px;white-space:nowrap;pointer-events:none}
+.gui .sprite{position:absolute;background-repeat:no-repeat;background-size:100% 100%;image-rendering:pixelated;pointer-events:none}
+.gui .gs{position:absolute;width:32px;height:32px;display:flex;align-items:center;justify-content:center}
+.gui .gs img{width:32px;height:32px;image-rendering:pixelated}
+.gui .gs.link{cursor:pointer}.gui .gs.link:hover::after{content:"";position:absolute;inset:0;background:rgba(255,255,255,.5);pointer-events:none}
+.gui .gs .count{position:absolute;right:-2px;bottom:-4px;font:bold 13px/1 var(--vscode-editor-font-family);color:#fff;text-shadow:1.5px 1.5px 0 #3f3f3f}
+.gui .gs .tag{position:absolute;left:-1px;top:-3px;font:bold 11px/1 var(--vscode-editor-font-family);color:#ffe066;text-shadow:1px 1px 0 #3f3f3f}
+.gui .gs .caption{position:absolute;top:34px;left:50%;transform:translateX(-50%);font-size:11px;color:#555;white-space:nowrap}
 .mc-slot .tag{position:absolute;left:1px;top:-2px;font:bold 11px/1 var(--vscode-editor-font-family);color:#ffe066;text-shadow:1px 1px 0 #3f3f3f}
 `;
 

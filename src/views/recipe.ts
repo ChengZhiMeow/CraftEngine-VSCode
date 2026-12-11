@@ -245,7 +245,7 @@ export class CraftEngineRecipePanel extends ViewPanel {
     return this.support.page(webview, {
       title: data.title,
       data,
-      style: STYLE,
+      style: STYLE + (await this.support.guiCss()),
       body: `<h1 id="title"></h1><div class="muted" id="subtitle"></div><div id="list"></div>`,
       script: SCRIPT,
     });
@@ -265,35 +265,50 @@ const STYLE = `
 .recipe header{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}
 .recipe header .id{font-family:var(--vscode-editor-font-family);font-weight:600}
 .stage{display:flex;align-items:center;gap:14px}
-.grid3{display:grid;grid-template-columns:repeat(3,36px);grid-auto-rows:36px}
-.arrow{font-size:26px;color:#6b6b6b;line-height:1}
-.col{display:flex;flex-direction:column;align-items:center;gap:4px}
-.row{display:flex;align-items:center;gap:6px}
-.caption{font-size:11px;color:#555}
-.flame{font-size:18px}
+.caption{font-size:11px;color:var(--vscode-descriptionForeground)}
 .big{width:52px;height:52px}
 .names{margin-top:8px;font-size:12px}
 .names span{display:inline-block;margin-right:12px}
 .section{margin:18px 0 0;font-weight:600}
 `;
 
+// 配方按原版容器界面摆放: 背景、槽位、火焰与进度箭头都取原版素材, 坐标与原版界面一致 (GUI 像素, 显示时放大 2 倍)
 const SCRIPT = `
 const slots=[];
+function itemAt(slot,x,y){
+  const pos=' style="left:'+(x*2)+'px;top:'+(y*2)+'px"';
+  if(!slot||!slot.options||slot.options.length===0)return '<div class="gs"'+pos+' title="'+esc(slot&&slot.label?slot.label+"(未填写)":"")+'"></div>';
+  const index=slots.push(slot)-1;const first=slot.options[0];
+  return '<div class="gs link" data-slot="'+index+'"'+pos+' title="'+esc(tip(slot,0))+'">'+iconTag(first.id,"")+(first.tag?'<span class="tag">#</span>':"")+(slot.count>1?'<span class="count">'+slot.count+'</span>':"")+'</div>';
+}
+function sprite(name,x,y,w,h){return '<div class="sprite" data-sprite="'+name+'" style="left:'+(x*2)+'px;top:'+(y*2)+'px;width:'+(w*2)+'px;height:'+(h*2)+'px"></div>';}
+function gui(kind,title,inner,titleAt){
+  const at=titleAt==="center"?'left:50%;transform:translateX(-50%);top:12px':'left:'+((titleAt||[8,6])[0]*2)+'px;top:'+((titleAt||[8,6])[1]*2)+'px';
+  return '<div class="gui gui-'+kind+'"><div class="bg"></div><div class="bg bottom"></div><span class="gtitle" style="'+at+'">'+esc(title)+'</span>'+inner+'</div>';
+}
 function slotHtml(slot,extra){
-  if(!slot||!slot.options||slot.options.length===0){return '<div class="mc-slot '+(extra||"")+'" title="'+esc(slot&&slot.label?slot.label+"(未填写)":"")+'">'+(slot&&slot.label?'<span class="caption">'+esc(slot.label)+'</span>':"")+'</div>';}
+  if(!slot||!slot.options||slot.options.length===0){return '<div class="mc-slot '+(extra||"")+'" title="'+esc(slot&&slot.label?slot.label+"(未填写)":"")+'"></div>';}
   const index=slots.push(slot)-1;const first=slot.options[0];
   return '<div class="mc-slot link '+(extra||"")+'" data-slot="'+index+'" title="'+esc(tip(slot,0))+'">'+iconTag(first.id,"")+(first.tag?'<span class="tag">#</span>':"")+(slot.count>1?'<span class="count">'+slot.count+'</span>':"")+'</div>';
 }
-function tip(slot,i){const o=slot.options[i];return (slot.label?slot.label+": ":"")+o.name+"\\n"+(o.tag?o.tag+(o.guessed?" (成员为按名称推测的示意)":"")+"\\n":"")+o.id+(slot.options.length>1&&!o.tag?"\\n(可用 "+slot.options.length+" 种材料之一)":"");}
+function stationTitle(r){return String(r.station||"").split(" · ")[0];}
 function stage(r){
-  const result=slotHtml(r.result,"big");
-  if(r.layout==="crafting")return '<div class="grid3">'+r.grid.map((s)=>s?slotHtml(s):'<div class="mc-slot"></div>').join("")+'</div><div class="arrow">➜</div>'+result;
-  if(r.layout==="cooking")return '<div class="col">'+slotHtml(r.inputs[0])+'<span class="flame">🔥</span><div class="mc-slot"></div></div><div class="arrow">➜</div>'+result;
-  if(r.layout==="stonecutting")return slotHtml(r.inputs[0])+'<div class="arrow">➜</div>'+result;
-  if(r.layout==="smithing")return '<div class="row">'+r.inputs.map((s)=>'<div class="col">'+slotHtml(s)+'<span class="caption">'+esc(s.label||"")+'</span></div>').join("")+'</div><div class="arrow">➜</div>'+result;
-  if(r.layout==="brewing")return '<div class="col">'+slotHtml(r.inputs[0])+'<span class="caption">材料</span><span class="arrow" style="font-size:18px">⬇</span>'+slotHtml(r.inputs[1])+'<span class="caption">药水</span></div><div class="arrow">➜</div>'+result;
-  return '<span class="caption">这个类型没有图形预览</span>'+(r.result?'<div class="arrow">➜</div>'+result:"");
+  const inputs=r.inputs||[];
+  if(r.layout==="crafting"){let inner="";(r.grid||[]).forEach((s,i)=>{inner+=itemAt(s,30+(i%3)*18,17+Math.floor(i/3)*18);});return gui("crafting","合成",inner+itemAt(r.result,124,35),[29,6]);}
+  if(r.layout==="cooking"){
+    const short=String(r.rawType||"").replace(/^.*:/,"");
+    const kind=short==="blasting"?"blast_furnace":short==="smoking"?"smoker":"furnace";
+    return gui(kind,stationTitle(r),itemAt(inputs[0],56,17)+sprite(kind+"/lit_progress",56,36,14,14)+sprite(kind+"/burn_progress",79,34,24,16)+itemAt(r.result,116,35),"center");
+  }
+  if(r.layout==="stonecutting"){
+    const shown=r.result&&r.result.options&&r.result.options.length?sprite("stonecutter/recipe_selected",52,15,16,18)+itemAt(r.result,52,16):"";
+    return gui("stonecutter","切石机",itemAt(inputs[0],20,33)+shown+itemAt(r.result,143,33));
+  }
+  if(r.layout==="smithing")return gui("smithing","锻造台",itemAt(inputs[0],8,48)+itemAt(inputs[1],26,48)+itemAt(inputs[2],44,48)+itemAt(r.result,98,48),[44,15]);
+  if(r.layout==="brewing")return gui("brewing","酿造台",sprite("brewing_stand/fuel_length",60,44,18,4)+sprite("brewing_stand/brew_progress",97,16,9,28)+sprite("brewing_stand/bubbles",63,14,12,29)+itemAt(inputs[0],79,17)+itemAt(inputs[1],56,51)+itemAt(r.result,102,51),"center");
+  return '<div class="stage"><span class="caption">这个类型没有图形预览</span>'+(r.result?slotHtml(r.result,"big"):"")+'</div>';
 }
+function tip(slot,i){const o=slot.options[i];return (slot.label?slot.label+": ":"")+o.name+"\\n"+(o.tag?o.tag+(o.guessed?" (成员为按名称推测的示意)":"")+"\\n":"")+o.id+(slot.options.length>1&&!o.tag?"\\n(可用 "+slot.options.length+" 种材料之一)":"");}
 function names(r){
   const seen=new Map();const add=(s)=>{if(!s)return;for(const o of s.options){const key=o.tag||o.id;if(!seen.has(key))seen.set(key,o.tag?o.tag:o.name+" ("+o.id+")");}};
   (r.grid||[]).forEach(add);(r.inputs||[]).forEach(add);
@@ -301,7 +316,7 @@ function names(r){
 }
 function card(r,i){
   return '<div class="recipe'+(i===DATA.focus?" focus":"")+'" id="recipe-'+i+'"><header><a class="id" data-open="'+i+'">'+esc(r.id)+'</a><span class="badge">'+esc(r.station)+'</span>'+(r.shapeless?'<span class="badge" title="材料摆放位置不影响合成">无序</span>':"")+(r.active?"":'<span class="warn">所在的包未启用</span>')+'<span class="muted">'+esc(r.file)+'</span>'+r.details.map((d)=>'<span class="muted">'+esc(d)+'</span>').join("")+'</header>'
-  +'<div class="mc-panel"><div class="stage">'+stage(r)+'</div></div>'
+  +stage(r)
   +(r.problems.length?'<div class="warn" style="margin-top:6px">'+r.problems.map(esc).join("; ")+'</div>':"")
   +'<div class="names muted">'+names(r)+'</div></div>';
 }

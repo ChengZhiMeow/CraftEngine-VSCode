@@ -288,8 +288,11 @@ export async function activate(
         !soundPreview.hasSource(source)
       )
         return;
-      void manager
-        .rebuild()
+      // YAML/JSON 的内容在输入时已经进了索引, 保存不需要再全量重建
+      const indexed =
+        document.uri.scheme === "file" &&
+        (document.languageId === "yaml" || document.languageId === "json");
+      void (indexed ? Promise.resolve() : manager.rebuild().then(() => undefined))
         .then(() => soundPreview.refresh(source))
         .catch((error: unknown) =>
           console.error(Messages.src.workspace.index.text0001, error),

@@ -128,7 +128,32 @@ export class WorkspaceTextCatalog {
     private readonly vanillaClient: Promise<Readonly<Record<string, string>>>,
   ) {}
 
-  public async forDocument(
+  // 同一文档版本、同一索引代际的快照只建一次: 打开文件时诊断、装饰、悬浮等会接连调用,
+  // 每次都要重新解析整篇 YAML 并为全部文件匹配资源包
+  private readonly documentSnapshots = new Map<
+    string,
+    { readonly version: number; readonly generation: number; readonly snapshot: Promise<WorkspaceTextSnapshot> }
+  >();
+
+  public forDocument(
+    document: vscode.TextDocument,
+  ): Promise<WorkspaceTextSnapshot> {
+    const key = document.uri.toString();
+    const generation = this.index.index.generation;
+    const cached = this.documentSnapshots.get(key);
+    if (cached && cached.version === document.version && cached.generation === generation)
+      return cached.snapshot;
+    if (this.documentSnapshots.size > 64) this.documentSnapshots.clear();
+    const snapshot = this.buildDocumentSnapshot(document);
+    this.documentSnapshots.set(key, { version: document.version, generation, snapshot });
+    snapshot.catch(() => {
+      if (this.documentSnapshots.get(key)?.snapshot === snapshot)
+        this.documentSnapshots.delete(key);
+    });
+    return snapshot;
+  }
+
+  private async buildDocumentSnapshot(
     document: vscode.TextDocument,
   ): Promise<WorkspaceTextSnapshot> {
     const parsed = parseCraftEngineYaml(
