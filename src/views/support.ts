@@ -331,13 +331,42 @@ const GUI_TEXTURES: Readonly<Record<string, string>> = {
   "stonecutter/recipe_selected": "minecraft:gui/sprites/container/stonecutter/recipe_selected",
 };
 
-const BASE_STYLE = `
-html,body{margin:0;padding:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font:13px/1.5 var(--vscode-font-family)}
-body{padding:14px 18px 34px;box-sizing:border-box}
-h1{font-size:16px;margin:0 0 4px}h2{font-size:14px;margin:18px 0 8px}
+export const BASE_STYLE = `
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;padding:0;width:100%;height:100%;background:var(--vscode-editor-background);color:var(--vscode-foreground);font:13px/1.5 var(--vscode-font-family)}
+body{display:flex;flex-direction:column;overflow:hidden}
+h1{font-size:15px;margin:0}h2{font-size:14px;margin:18px 0 8px}
+/* 与 CraftEngine 图片预览相同的框架: 顶栏 + 左侧控件栏 + 棋盘格预览区 + 底部状态栏 */
+header.top{flex:none;min-height:52px;padding:9px 14px;display:flex;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--vscode-panel-border)}
+header.top strong{display:block;font-size:15px}
+header.top .meta{display:block;margin-top:3px;color:var(--vscode-descriptionForeground);font-size:11px}
+header.top .actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+main.shell{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,340px) minmax(0,1fr)}
+main.shell.single{grid-template-columns:minmax(0,1fr)}
+main.shell>aside{padding:14px;overflow:auto;border-right:1px solid var(--vscode-panel-border)}
+aside h3,.view-section{margin:16px 0 10px;padding-bottom:7px;font-size:13px;font-weight:600;color:var(--vscode-foreground);border-bottom:1px solid var(--vscode-panel-border)}
+aside h3:first-child{margin-top:0}
+.control-field{display:grid;gap:6px;margin-bottom:11px;color:var(--vscode-descriptionForeground);font-size:12px}
+.control-field>select,.control-field>input,.control-field>textarea{width:100%}
+.hint{margin:-1px 0 10px;color:var(--vscode-descriptionForeground);font-size:11px;line-height:1.5}
+.wide-button{width:100%;margin:1px 0 2px}
+.view-stage{min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto}
+.viewport{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:18px;background:
+linear-gradient(45deg,color-mix(in srgb,var(--vscode-editor-foreground) 4%,transparent) 25%,transparent 25%) 0 0/18px 18px,
+linear-gradient(-45deg,color-mix(in srgb,var(--vscode-editor-foreground) 4%,transparent) 25%,transparent 25%) 0 9px/18px 18px,
+linear-gradient(45deg,transparent 75%,color-mix(in srgb,var(--vscode-editor-foreground) 4%,transparent) 75%) 9px -9px/18px 18px,
+linear-gradient(-45deg,transparent 75%,color-mix(in srgb,var(--vscode-editor-foreground) 4%,transparent) 75%) -9px 0/18px 18px}
+.viewport.plain{background:none;padding:14px 18px}
+.status-bar{min-height:34px;padding:4px 120px 4px 11px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--vscode-descriptionForeground);background:var(--vscode-sideBar-background,var(--vscode-editor-background));border-top:1px solid var(--vscode-panel-border);font-size:11px}
+.card-panel{background:var(--vscode-editor-background);border:1px solid var(--vscode-panel-border);border-radius:6px;box-shadow:0 8px 28px color-mix(in srgb,#000 30%,transparent)}
+@media (max-width:780px){main.shell{grid-template-columns:270px minmax(0,1fr)}}
+@media (max-width:560px){body{overflow:auto;display:block}main.shell{display:block}main.shell>aside{border-right:0;border-bottom:1px solid var(--vscode-panel-border)}.view-stage{height:60vh;min-height:320px}}
 .muted{color:var(--vscode-descriptionForeground)}
 .mono{font-family:var(--vscode-editor-font-family)}
-button,select,input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,var(--vscode-widget-border,#8884));border-radius:3px;padding:3px 8px}
+button,select,input,textarea{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent);border-radius:4px;min-height:27px;padding:3px 7px}
+button{border:0;padding:5px 11px}
+button:disabled{cursor:default;opacity:.55}
 select option,select optgroup{color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background)}
 body.vscode-dark select,body.vscode-high-contrast select{color-scheme:dark}
 body.vscode-light select,body.vscode-high-contrast-light select{color-scheme:light}
@@ -353,14 +382,14 @@ th{font-weight:600;color:var(--vscode-descriptionForeground);position:sticky;top
 .warn{color:var(--vscode-editorWarning-foreground)}.error{color:var(--vscode-editorError-foreground)}.ok{color:var(--vscode-testing-iconPassed,#3a3)}
 img.icon{width:32px;height:32px;image-rendering:pixelated;vertical-align:middle}
 img:not([src]){visibility:hidden}
-.ce-footer{position:fixed;right:10px;bottom:6px;font-size:11px;color:var(--vscode-descriptionForeground);opacity:.7;pointer-events:none}
+.ce-footer{position:fixed;right:12px;bottom:9px;font-size:11px;color:var(--vscode-descriptionForeground);opacity:.7;pointer-events:none}
 .mc-panel{display:inline-block;background:#c6c6c6;border:2px solid;border-color:#fff #555 #555 #fff;box-shadow:0 0 0 2px #000;padding:12px;border-radius:2px;color:#404040}
 .mc-slot{position:relative;width:36px;height:36px;box-sizing:border-box;background:#8b8b8b;border:2px solid;border-color:#373737 #fff #fff #373737;display:inline-flex;align-items:center;justify-content:center;cursor:default}
 .mc-slot img{width:32px;height:32px;image-rendering:pixelated}
 .mc-slot.link{cursor:pointer}.mc-slot.link:hover::after{content:"";position:absolute;left:2px;top:2px;width:32px;height:32px;background:rgba(255,255,255,.5);pointer-events:none}
 .mc-slot.big.link:hover::after{left:10px;top:10px}
 .mc-slot .count{position:absolute;right:1px;bottom:-3px;font:bold 13px/1 var(--vscode-editor-font-family);color:#fff;text-shadow:1.5px 1.5px 0 #3f3f3f}
-.gui{position:relative;display:inline-block;width:352px;height:168px;background:#c6c6c6;border-radius:6px;image-rendering:pixelated;color:#404040;vertical-align:top}
+.gui{position:relative;display:inline-block;width:352px;height:168px;background:#c6c6c6;border-radius:6px;box-shadow:0 8px 28px color-mix(in srgb,#000 38%,transparent);image-rendering:pixelated;color:#404040;vertical-align:top}
 .gui>.bg{position:absolute;left:0;top:0;width:352px;height:160px;background-repeat:no-repeat;background-size:512px 512px;background-position:0 0;image-rendering:pixelated}
 .gui>.bg.bottom{top:160px;height:8px;background-position:0 -324px}
 .gui .gtitle{position:absolute;font-size:14px;line-height:16px;white-space:nowrap;pointer-events:none}
@@ -378,7 +407,7 @@ img:not([src]){visibility:hidden}
 const ICON_SCRIPT = `
 const __icons=new Map();const __wanted=new Set();let __timer=0;
 function __flush(){__timer=0;const ids=[...__wanted].slice(0,300);ids.forEach((id)=>__wanted.delete(id));if(ids.length)vscode.postMessage({type:"icons",ids});if(__wanted.size)__timer=setTimeout(__flush,30);}
-const __observer=new IntersectionObserver((entries)=>{for(const entry of entries){if(!entry.isIntersecting)continue;const img=entry.target;__observer.unobserve(img);const id=img.dataset.icon;const known=__icons.get(id);if(known!==undefined){if(known)img.src=known;continue;}__wanted.add(id);if(!__timer)__timer=setTimeout(__flush,30);}},{rootMargin:"300px"});
+const __observer=new IntersectionObserver((entries)=>{for(const entry of entries){if(!entry.isIntersecting)continue;const img=entry.target;__observer.unobserve(img);const id=img.dataset.icon;const known=__icons.get(id);if(known!==undefined){if(known)img.src=known;continue;}__wanted.add(id);if(!__timer)__timer=setTimeout(__flush,30);}},{root:document.querySelector(".viewport"),rootMargin:"300px"});
 function watchIcons(root){for(const img of (root||document).querySelectorAll("img[data-icon]:not([data-watched])")){img.dataset.watched="1";__observer.observe(img);}}
 window.addEventListener("message",(event)=>{const message=event.data;if(!message||message.type!=="icons")return;for(const [id,url] of Object.entries(message.icons)){__icons.set(id,url);if(!url)continue;for(const img of document.querySelectorAll("img[data-icon]")){if(img.dataset.icon===id&&!img.getAttribute("src"))img.src=url;}}});
 const EMPTY_ICON="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";

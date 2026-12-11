@@ -202,7 +202,7 @@ export class CraftEngineItemGallery extends ViewPanel {
 }
 
 const STYLE = `
-body{padding-bottom:120px}
+.gallery-card{padding:10px 14px 16px;min-height:100%}
 #crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-size:14px;margin:6px 0}
 #crumbs .sep{color:var(--vscode-descriptionForeground)}
 #crumbs .here{font-weight:600}
@@ -217,18 +217,19 @@ body{padding-bottom:120px}
 .tile .sub{font-size:10px;color:var(--vscode-descriptionForeground)}
 .tile.missing .name{color:var(--vscode-editorError-foreground)}
 .group{margin:16px 0 6px;font-weight:600;font-size:13px}
-#detail{position:fixed;left:0;right:0;bottom:0;display:none;gap:12px;align-items:center;padding:10px 18px 12px;background:var(--vscode-editorWidget-background);border-top:1px solid var(--vscode-widget-border,#8886);box-shadow:0 -4px 12px #0003}
+#detail{display:none;gap:12px;align-items:center;padding:8px 14px;background:var(--vscode-sideBar-background,var(--vscode-editor-background));border-top:1px solid var(--vscode-panel-border)}
 #detail.show{display:flex}
 #detail .text{flex:1;min-width:0}#detail .text div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #detail .actions{display:flex;gap:6px;flex-wrap:wrap}
-#search{flex:1;min-width:160px;max-width:360px}
+#search{width:min(360px,50vw)}
 `;
 
 const BODY = `
-<div class="toolbar"><input id="search" type="search" placeholder="搜索物品名或 ID (搜索全部物品)"><span class="muted" id="count"></span></div>
+<header class="top"><div><strong>物品图鉴</strong><span class="meta" id="count"></span></div><div class="actions"><input id="search" type="search" placeholder="搜索物品名或 ID (搜索全部物品)"></div></header>
+<main class="shell single"><div class="view-stage"><div class="viewport"><div class="card-panel gallery-card">
 <nav id="crumbs"></nav><div class="muted" id="info"></div>
-<div id="content"></div>
-<div id="detail"><div class="mc-slot"><img id="detail-icon" alt=""></div><div class="text"><div id="detail-name" style="font-weight:600"></div><div class="mono muted" id="detail-id"></div><div class="muted" id="detail-extra"></div></div><div class="actions" id="detail-actions"></div></div>
+<div id="content"></div></div></div>
+<div id="detail"><div class="mc-slot"><img id="detail-icon" alt=""></div><div class="text"><div id="detail-name" style="font-weight:600"></div><div class="mono muted" id="detail-id"></div><div class="muted" id="detail-extra"></div></div><div class="actions" id="detail-actions"></div></div></div></main>
 `;
 
 const SCRIPT = `
@@ -285,11 +286,11 @@ function select(id){
   document.getElementById("detail-actions").innerHTML=actions.join("");detail.classList.add("show");
 }
 content.addEventListener("click",(event)=>{
-  const cat=event.target.closest("[data-category]");if(cat){if(query){query="";search.value="";path=[];}path.push(cat.dataset.category);select(null);render();window.scrollTo(0,0);return;}
+  const cat=event.target.closest("[data-category]");if(cat){if(query){query="";search.value="";path=[];}path.push(cat.dataset.category);select(null);render();document.querySelector(".viewport").scrollTo(0,0);return;}
   const item=event.target.closest("[data-item]");if(item)select(item.dataset.item);
 });
 content.addEventListener("dblclick",(event)=>{const item=event.target.closest("[data-item]");if(!item)return;const it=DATA.items[item.dataset.item];if(it&&it.uri)vscode.postMessage({type:"open",uri:it.uri,offset:it.offset});});
-document.getElementById("crumbs").addEventListener("click",(event)=>{const a=event.target.closest("[data-crumb]");if(!a)return;query="";search.value="";path=path.slice(0,Number(a.dataset.crumb)+1);select(null);render();window.scrollTo(0,0);});
+document.getElementById("crumbs").addEventListener("click",(event)=>{const a=event.target.closest("[data-crumb]");if(!a)return;query="";search.value="";path=path.slice(0,Number(a.dataset.crumb)+1);select(null);render();document.querySelector(".viewport").scrollTo(0,0);});
 document.getElementById("info").addEventListener("click",(event)=>{const a=event.target.closest("[data-open-category]");if(!a)return;const c=DATA.categories[a.dataset.openCategory];vscode.postMessage({type:"open",uri:c.uri,offset:c.offset});});
 document.getElementById("detail-actions").addEventListener("click",(event)=>{const b=event.target.closest("[data-act]");if(!b||!selected)return;const it=DATA.items[selected]||{id:selected};vscode.postMessage({type:b.dataset.act,id:it.id,uri:it.uri,offset:it.offset});});
 search.addEventListener("input",()=>{query=search.value.trim();select(null);render();});

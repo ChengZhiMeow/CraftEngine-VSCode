@@ -246,7 +246,7 @@ export class CraftEngineRecipePanel extends ViewPanel {
       title: data.title,
       data,
       style: STYLE + (await this.support.guiCss()),
-      body: `<h1 id="title"></h1><div class="muted" id="subtitle"></div><div id="list"></div>`,
+      body: `<header class="top"><div><strong id="title"></strong><span class="meta" id="subtitle"></span></div></header><main class="shell single"><div class="viewport"><div id="list"></div></div></main>`,
       script: SCRIPT,
     });
   }
@@ -260,7 +260,8 @@ export class CraftEngineRecipePanel extends ViewPanel {
 }
 
 const STYLE = `
-.recipe{margin:14px 0;padding:10px 12px;border:1px solid var(--vscode-widget-border,#8884);border-radius:6px}
+#list{display:flex;flex-direction:column;align-items:flex-start;gap:16px;max-width:900px}
+.recipe{padding:12px 14px 14px;background:var(--vscode-editor-background);border:1px solid var(--vscode-panel-border);border-radius:6px;box-shadow:0 8px 28px color-mix(in srgb,#000 30%,transparent)}
 .recipe.focus{border-color:var(--vscode-focusBorder);box-shadow:0 0 0 1px var(--vscode-focusBorder)}
 .recipe header{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}
 .recipe header .id{font-family:var(--vscode-editor-font-family);font-weight:600}
@@ -269,7 +270,7 @@ const STYLE = `
 .big{width:52px;height:52px}
 .names{margin-top:8px;font-size:12px}
 .names span{display:inline-block;margin-right:12px}
-.section{margin:18px 0 0;font-weight:600}
+.section{align-self:stretch;margin:8px 0 -6px;padding-bottom:7px;font-size:13px;font-weight:600;border-bottom:1px solid var(--vscode-panel-border)}
 `;
 
 // 配方按原版容器界面摆放: 背景、槽位、火焰与进度箭头都取原版素材, 坐标与原版界面一致 (GUI 像素, 显示时放大 2 倍)

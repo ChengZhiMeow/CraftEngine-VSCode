@@ -225,8 +225,11 @@ export class CraftEngineLootSimulator extends ViewPanel {
 }
 
 const STYLE = `
-.form{display:grid;grid-template-columns:max-content 1fr;gap:6px 12px;align-items:center;max-width:560px;margin:10px 0}
-.form input[type=number]{width:90px}
+.form{display:grid;grid-template-columns:1fr;gap:6px;margin-bottom:14px}
+.form label{margin-top:5px;color:var(--vscode-descriptionForeground);font-size:12px}
+.form label:first-child{margin-top:0}
+.form select,.form input{width:100%}
+.result-card{display:inline-block;min-width:min(100%,520px);max-width:100%;padding:12px 14px}
 .pct{display:inline-block;vertical-align:middle;width:140px;height:8px;border-radius:4px;background:var(--vscode-widget-border,#8884);overflow:hidden;margin-right:8px}
 .pct i{display:block;height:100%;background:var(--vscode-progressBar-background,#0a7)}
 td.num{font-family:var(--vscode-editor-font-family);white-space:nowrap}
@@ -234,10 +237,10 @@ td.num{font-family:var(--vscode-editor-font-family);white-space:nowrap}
 `;
 
 const BODY = `
-<h1 id="title">战利品模拟</h1><div class="muted" id="subtitle"></div>
-<div class="form" id="form"></div>
-<div class="toolbar"><button class="primary" id="run">开始模拟</button><span class="muted" id="status"></span></div>
-<div id="result"></div><div id="notes"></div>
+<header class="top"><div><strong id="title">战利品模拟</strong><span class="meta" id="subtitle"></span></div></header>
+<main class="shell"><aside><h3>模拟条件</h3><div class="form" id="form"></div><button class="primary wide-button" id="run">开始模拟</button></aside>
+<div class="view-stage"><div class="viewport"><div class="card-panel result-card"><div id="result"><div class="muted">设置好条件后点击“开始模拟”。</div></div><div id="notes"></div></div></div>
+<div class="status-bar"><span id="status"></span></div></div></main>
 `;
 
 const SCRIPT = `

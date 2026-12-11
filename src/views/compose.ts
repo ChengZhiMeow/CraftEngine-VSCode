@@ -7,7 +7,7 @@ import { InlineImageCollector } from "../preview/item/inlineImages.js";
 import { readPngDataUrl } from "../preview/shared/assets.js";
 import { escapeHtml, nonce } from "../preview/shared/html.js";
 import { resolveTextComponent } from "../text/componentResolver.js";
-import { ViewPanel, type ViewSupport } from "./support.js";
+import { BASE_STYLE, ViewPanel, type ViewSupport } from "./support.js";
 
 export interface ComposedText {
   readonly type: "composed";
@@ -153,40 +153,38 @@ export class CraftEngineComposePreview extends ViewPanel {
     const shifts = [-64, -16, -8, -1, 1, 8, 16, 64];
     return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src 'unsafe-inline'; script-src 'nonce-${token}';">
-<title>GUI / 聊天栏合成预览</title><style>
-html,body{margin:0;background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font:13px/1.5 var(--vscode-font-family)}
-body{padding:14px 18px 30px}h1{font-size:16px;margin:0 0 4px}.muted{color:var(--vscode-descriptionForeground)}
-textarea{width:100%;box-sizing:border-box;min-height:84px;resize:vertical;font:13px/1.5 var(--vscode-editor-font-family);color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#8884);border-radius:3px;padding:6px 8px}
-button,select,input{font:inherit;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,#8884);border-radius:3px;padding:2px 8px}
-select option,select optgroup{color:var(--vscode-dropdown-foreground);background:var(--vscode-dropdown-background)}
-body.vscode-dark select,body.vscode-high-contrast select{color-scheme:dark}
-body.vscode-light select,body.vscode-high-contrast-light select{color-scheme:light}
-button{cursor:pointer;color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground)}button:hover{background:var(--vscode-button-secondaryHoverBackground)}
-.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
-.stage{overflow:auto;border:1px solid var(--vscode-widget-border,#8884);border-radius:6px;padding:10px;margin:8px 0;max-height:70vh}
-canvas{image-rendering:pixelated;display:block}
+<title>GUI / 聊天栏合成预览</title><style>${BASE_STYLE}
+#text{min-height:110px;resize:vertical;font:13px/1.5 var(--vscode-editor-font-family);padding:6px 8px}
+.shift-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:11px}
+.shift-grid button{padding:3px 0;font-variant-numeric:tabular-nums}
+#image-list{display:flex;flex-wrap:wrap;gap:4px;max-height:160px;overflow:auto}
+#image-list button{font-family:var(--vscode-editor-font-family);font-size:12px;min-height:23px;padding:2px 7px}
+.canvas-center{display:grid;place-items:center;min-width:100%;min-height:100%;width:max-content;height:max-content}
+canvas{image-rendering:pixelated;display:block;box-shadow:0 8px 28px color-mix(in srgb,#000 38%,transparent)}
 #issues{white-space:pre-wrap;color:var(--vscode-editorWarning-foreground)}
-#image-list{display:flex;flex-wrap:wrap;gap:4px;max-height:92px;overflow:auto;margin-top:6px}
-#image-list button{font-family:var(--vscode-editor-font-family);font-size:12px}
-#rows{width:52px}
 </style></head><body>
-<h1>GUI / 聊天栏合成预览</h1>
-<div class="muted">输入 MiniMessage 文本, 支持 &lt;image:命名空间:ID&gt;、&lt;shift:像素&gt;、&lt;l10n:键&gt;、&lt;i18n:键&gt; 以及颜色与样式标签。一行对应一条消息。</div>
-<div class="toolbar"><label>场景 <select id="scene"><option value="container">箱子界面标题</option><option value="chat">聊天栏</option><option value="actionbar">动作栏</option><option value="plain">纯文本</option></select></label>
-<label id="rows-field">行数 <input id="rows" type="number" min="1" max="6" value="6"></label>
-<label>缩放 <select id="zoom"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label></div>
-<textarea id="text" spellcheck="false" placeholder="&lt;shift:-8&gt;&lt;image:default:example_gui&gt;&lt;shift:-170&gt;我的界面"></textarea>
-<div class="toolbar"><span class="muted">插入偏移</span>${shifts
+<header class="top"><div><strong>GUI / 聊天栏合成预览</strong><span class="meta">支持 &lt;image:命名空间:ID&gt;、&lt;shift:像素&gt;、&lt;l10n:键&gt;、&lt;i18n:键&gt; 以及颜色与样式标签, 一行对应一条消息</span></div></header>
+<main class="shell"><aside>
+<h3>场景</h3>
+<label class="control-field">显示位置<select id="scene"><option value="container">箱子界面标题</option><option value="chat">聊天栏</option><option value="actionbar">动作栏</option><option value="plain">纯文本</option></select></label>
+<label class="control-field" id="rows-field">行数<input id="rows" type="number" min="1" max="6" value="6"></label>
+<label class="control-field">缩放<select id="zoom"><option value="1">1x</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option></select></label>
+<h3>MiniMessage 文本</h3>
+<label class="control-field"><textarea id="text" spellcheck="false" placeholder="&lt;shift:-8&gt;&lt;image:default:example_gui&gt;&lt;shift:-170&gt;我的界面"></textarea></label>
+<h3>插入</h3>
+<div class="hint">像素偏移</div>
+<div class="shift-grid">${shifts
       .map(
         (shift) =>
-          `<button data-insert="&lt;shift:${shift}&gt;">${shift > 0 ? "+" : ""}${shift}</button>`,
+          `<button class="secondary" data-insert="&lt;shift:${shift}&gt;">${shift > 0 ? "+" : ""}${shift}</button>`,
       )
-      .join("")}
-<input id="image-search" type="search" placeholder="搜索图片 ID 并点击插入" style="flex:1;min-width:180px"></div>
+      .join("")}</div>
+<label class="control-field">图片<input id="image-search" type="search" placeholder="搜索图片 ID 并点击插入"></label>
 <div id="image-list"></div>
-<div class="stage"><canvas id="canvas"></canvas></div>
-<div class="muted" id="metrics"></div><div id="issues"></div>
-<div class="muted" style="margin-top:8px">${escapeHtml(`CraftEngine ${this.support.extensionVersion}`)}</div>
+</aside>
+<div class="view-stage"><div class="viewport"><div class="canvas-center"><canvas id="canvas"></canvas></div></div>
+<div class="status-bar"><span id="metrics"></span><span id="issues"></span></div></div></main>
+<footer class="ce-footer">${escapeHtml(`CraftEngine ${this.support.extensionVersion}`)}</footer>
 <script nonce="${token}" id="ce-data" type="application/json">${data}</script>
 <script nonce="${token}" src="${script.toString()}"></script></body></html>`;
   }

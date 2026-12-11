@@ -33,11 +33,11 @@ export class CraftEngineUsageReport extends ViewPanel {
 
 const STYLE = `
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:10px 0 4px}
-.card{border:1px solid var(--vscode-widget-border,#8884);border-radius:6px;padding:8px 12px}
+.card{background:var(--vscode-sideBar-background,var(--vscode-editor-background));border:1px solid var(--vscode-panel-border);border-radius:6px;padding:8px 12px}
 .card .n{font-size:22px;font-weight:600;line-height:1.2}
-.tabs{display:flex;gap:4px;margin:14px 0 4px;border-bottom:1px solid var(--vscode-widget-border,#8884)}
-.tabs button{border:0;border-radius:0;background:none;color:var(--vscode-foreground);padding:6px 12px;border-bottom:2px solid transparent}
-.tabs button.on{border-bottom-color:var(--vscode-focusBorder);font-weight:600}
+.tabs{display:flex;gap:4px;margin:14px 0 4px;border-bottom:1px solid var(--vscode-panel-border)}
+.tabs button{border:0;border-radius:0;background:none;color:var(--vscode-descriptionForeground);padding:6px 12px;border-bottom:2px solid transparent}.tabs button:hover{color:var(--vscode-foreground);background:none}
+.tabs button.on{color:var(--vscode-foreground);border-bottom-color:var(--vscode-focusBorder);font-weight:600}
 section{display:none}section.on{display:block}
 details{margin:6px 0;border:1px solid var(--vscode-widget-border,#8884);border-radius:6px;padding:4px 10px}
 summary{cursor:pointer;padding:3px 0}
@@ -50,10 +50,12 @@ td.num{font-family:var(--vscode-editor-font-family);white-space:nowrap}
 `;
 
 const BODY = `
-<h1>占用分析</h1><div class="muted">只统计已启用的包。点击任意 ID 跳到它的定义。</div>
+<header class="top"><div><strong>占用分析</strong><span class="meta">只统计已启用的包。点击任意 ID 跳到它的定义。</span></div></header>
+<main class="shell single"><div class="viewport plain">
 <div class="cards" id="cards"></div>
 <div class="tabs" id="tabs"><button data-tab="cmd" class="on">custom-model-data</button><button data-tab="font">字符码位</button><button data-tab="block">方块状态</button></div>
 <section id="cmd" class="on"></section><section id="font"></section><section id="block"></section>
+</div></main>
 `;
 
 const SCRIPT = `
